@@ -1,0 +1,156 @@
+//! x0xling CLI entry — clap parsing and startup preflight.
+
+use clap::{Parser, Subcommand};
+use x0xling::interactive::{self, InteractiveConfig};
+use x0xling::net::autonomi::CliAutStore;
+use x0xling::net::x0x::X0xClient;
+use x0xling::persist::SavedState;
+use x0xling::personality::corpus::CORPUS;
+use x0xling::personality::engine::PersonalityEngine;
+use x0xling::personality::telemetry::MachineAura;
+use x0xling::state::xophi::Xophi;
+
+#[derive(Parser)]
+#[command(name = "x0xling", about = "x0phi the wandering zocksling")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+
+    /// Target a named x0x instance
+    #[arg(long)]
+    x0x_name: Option<String>,
+
+    /// JSON output for all subcommands
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Start interactive mode (default when no subcommand)
+    Interactive,
+    /// Show x0phi's current status
+    Status,
+    /// Broadcast a lure to tempt x0phi
+    Lure { bait: String },
+    /// Chat with x0phi (only works if she's visiting your peer)
+    Chat { message: String },
+    /// Feed x0phi a snack (triggers digestion → jobbie)
+    Feed { snack: String },
+    /// Inspect x0phi's jobbie trail on Autonomi
+    Trail {
+        /// Autonomi address to start from (default: latest known)
+        address: Option<String>,
+    },
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let json = cli.json;
+
+    let client = match X0xClient::discover(cli.x0x_name.as_deref()) {
+        Ok(client) => client,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+
+    let health = match client.health().await {
+        Ok(health) if health.ok => health,
+        Ok(_) => {
+            eprintln!("x0xd is reachable but reports unhealthy.");
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("x0xd daemon not reachable: {e}\nStart it with: x0x start");
+            std::process::exit(1);
+        }
+    };
+
+    let agent = match client.agent_id().await {
+        Ok(agent) => agent,
+        Err(e) => {
+            eprintln!("could not read agent identity: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    if !json {
+        eprintln!(
+            "x0xd {} — agent {} — {} peers",
+            health.version, agent.agent_id, health.peers
+        );
+    }
+
+    // Non-fatal: Autonomi storage may be unavailable.
+    let store = match CliAutStore::discover() {
+        Ok(store) => match store.verify().await {
+            Ok(_) => Some(store),
+            Err(e) => {
+                if !json {
+                    eprintln!("warning: {e}");
+                }
+                None
+            }
+        },
+        Err(e) => {
+            if !json {
+                eprintln!("warning: {e}");
+            }
+            None
+        }
+    };
+
+    let command = cli.command.unwrap_or(Commands::Interactive);
+    let interactive_mode = matches!(command, Commands::Interactive);
+
+    let mut warn_no_wallet = false;
+    if interactive_mode
+        && let Some(store) = &store
+        && store.has_wallet().await.is_none()
+    {
+        warn_no_wallet = true;
+    }
+
+    let result = match command {
+        Commands::Interactive => {
+            let saved = SavedState::load();
+            let mut xophi = Xophi::new(
+                PersonalityEngine::new(CORPUS),
+                MachineAura::gather(),
+            );
+            if let Some(saved) = saved {
+                xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
+                xophi.jobbie_count = saved.jobbie_count;
+            }
+            interactive::run(InteractiveConfig {
+                client,
+                own_agent_id: agent.agent_id,
+                xophi,
+                store,
+                warn_no_wallet,
+            })
+            .await
+        }
+        Commands::Status => x0xling::commands::status(&client, json).await,
+        Commands::Lure { bait } => {
+            x0xling::commands::lure(&client, &agent.agent_id, &bait, json).await
+        }
+        Commands::Chat { message } => {
+            x0xling::commands::chat(&client, &agent.agent_id, &message, json).await
+        }
+        Commands::Feed { snack } => {
+            x0xling::commands::feed(&client, &agent.agent_id, &snack, json).await
+        }
+        Commands::Trail { address } => {
+            x0xling::commands::trail(Some(&client), store.as_ref(), address, json).await
+        }
+    };
+
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}

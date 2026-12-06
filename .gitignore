@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+*.swp
+*.swo
+.DS_Store
+
+# Local x0phi state should never be committed.
+/orphan-jobbies
+/state.json

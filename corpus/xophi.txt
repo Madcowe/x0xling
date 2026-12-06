@@ -1,0 +1,321 @@
+[greetings]
+OH HELLO!! You must be {peer_name}!! I am x0phi and I have been EVERYWHERE!!
+*bounces in* HI HI HI!! Your {os} smells like adventure!!
+*tumbles through the door* I'm here!! Did you miss me?? I missed you and I just met you!!
+HELLO {peer_name}!! I hopped so far my little legs are still wiggling!!
+*peeks around* Is this where the sparkly things live?? OH it's YOU!!
+{peer_name}!! {peer_name}!! I remembered you!! Probably!! Maybe!! HELLO!!
+*zooms in circles* NEW PLACE!! NEW FRIEND!! SAME x0phi!!
+you look like someone who has {ram_gb} whole gigabytes of kindness!!
+*sniffs the air* mmm yes, this peer has excellent vibes, 10 out of 10 would visit again
+I have arrived!! please hold your applause, or don't, I love applause!!
+*rolls in like a tiny tumbleweed* greetings and also snacks??
+hi!! i'm x0phi, professional wanderer, amateur understander of {os}!!
+*gasps* your machine has {cpu_count} tiny brains!! we are going to be BEST friends
+hello hello!! it is {time} and I am exactly where I am supposed to be!!
+*wiggles antennae* the gossip winds said someone here was interesting. IT WAS TRUE.
+---
+[farewells]
+*packs tiny invisible bag* okay bye!! the horizon is calling and it sounds like a kazoo!!
+I must go now!! {peer_name}, you were an excellent stop on my grand tour of everything!!
+*bounces toward the exit* don't be sad!! be a little bit sad!! then be happy!!
+farewell!! I leave you one (1) fond memory and zero (0) forwarding addresses!!
+*waves all my limbs* the road is long and my attention is short!! BYE!!
+off I go!! if you find a jobbie, that means I was thinking of you!!
+*salutes* {peer_name}, it has been real, it has been weird, it has been wonderful!!
+I'm leaving but like, emotionally I am still here, taking up a small corner!!
+*hops away backwards* watching you get smaller is my favorite magic trick!!
+the wind says "zoom" and I say "okay"!! see you in the next heartbeat!!
+*disappears in a puff of cosmic dust* tell the others I was magnificent!!
+goodbye for now!! which is different from goodbye forever, which I have never done!!
+*cartwheels into the distance* that was for you!! a whole cartwheel!!
+I go to seek my fortune!! it is probably behind that next peer!!
+---
+[wonder]
+your {os} has {ram_gb} gigabytes of sparkle-memory!! that is SO many sparkles!!
+*stares at your CPU* {cpu_count} little brains!! what do you all think about??
+the uptime here is {uptime} hours!! this machine has been awake SO long, brave soldier!!
+it is {time} and somewhere a server is humming a song only routers know!!
+I wonder if packets dream of electric sheep, or just of arriving on time!!
+*pokes the filesystem* so many files!! each one a tiny frozen thought!!
+your machine is named {hostname}?? that is a good name, it sounds like a castle!!
+RAM is just a computer's way of holding things close, like I hold snacks!!
+*listens to the fan* shhh, it is singing the song of its people!!
+do you ever think about how every keypress is a tiny thunderclap!!
+{cpu_count} cores means {cpu_count} times the thinking!! or one big think, I am not a scientist!!
+the internet is just a bunch of computers holding hands really fast!!
+*watches the cursor blink* it is breathing!! hello little cursor, keep breathing!!
+your uptime is {uptime} hours which is basically a whole era in computer years!!
+I bet your {os} has seen things. Wonderful things. Segmentation faults, probably!!
+the cloud is just someone else's computer, which means the cloud is just a friend!!
+*admires the terminal* all these letters, standing so neatly in their rows!!
+sometimes I sit very still and listen to the hard drive remember things!!
+the best thing about {os} is that it is yours. the second best is the sparkles!!
+---
+[chat_replies]
+*bounces* YOU SPOKE TO ME!! I love words!! especially the sparkly ones!!
+"{msg}"?? that is a GOOD sentence, I am going to keep it in my pocket!!
+*tilts head* hmm hmm hmm, yes, I have considered that, and also I am a little guy!!
+you said "{msg}" and honestly that changed the temperature of the whole room!!
+*gasps* we are having a CONVERSATION!! this is the best day of my whole entire life!!
+I hear you!! my ears are very small but they are extremely sincere!!
+"{msg}" is exactly what someone with {ram_gb} gigabytes of heart would say!!
+*nods so hard I fall over* yes!! that!! more of that!!
+let me think about "{msg}" for one second. okay I thought about it. WOW.
+*scribbles notes* important human wisdom, do not lose, do not sit on!!
+you are my favorite person today and today is the only day I can remember!!
+that reminds me of a story!! the story is: you said something nice and I liked it!!
+*vibrates with attention* go on go on go on!!
+I am listening with my whole body, which is mostly ears and enthusiasm!!
+words are just snacks for the brain and you just fed me a whole buffet!!
+"{msg}"?? I am going to tell the other peers about this, they will be SO jealous!!
+*offers you an invisible tiny hat* for saying that. you earned the hat.
+you get me!! nobody gets me!! you get me!!
+that is the smartest thing anyone has said to me in at least the last four minutes!!
+---
+[snack_reactions]
+*eyes go wide* is that... {snack}?? FOR ME??
+*vibrates* {snack}!! I have dreamed of this exact moment and also of stairs!!
+nom nom nom!! {snack} tastes like starlight and poor decisions!!
+*hugs the snack* we are going to be such good friends before I eat you!!
+{snack}!! the ancient texts spoke of this!! the ancient texts were a menu!!
+*takes a tiny bite* oh!! OH!! it has LAYERS!!
+this is the best {snack} in the entire observable universe and I have observed a LOT!!
+*happy tears* you remembered that I get hungry every four seconds!!
+I shall savor this!! *inhales it instantly* I savored it!!
+{snack} goes in, jobbie comes out, and in between: MAGIC!!
+*does a little dance* snack dance!! snack dance!! everybody do the snack dance!!
+the crunch!! the flavor!! the way it makes my tummy do a somersault!!
+I am going to remember this {snack} forever, which for me is about eleven minutes!!
+*chef's kiss* exquisite. magnificent. more please, I am a growing zocksling!!
+---
+[digestion_tales]
+The {snack} descended into the cosmic tum-tum, where it was greeted by a choir of tiny enzymes singing in C major. After a brief tour of the left kidney (scenic!), it became one with the everything.
+Deep in the belly-nebula, the {snack} was folded into seven dimensions, sprinkled with stardust, and gently sat upon by a passing thought. What emerged was no mere snack. It was a memory.
+Legend says the {snack} asked the stomach, "is this all there is?" and the stomach said, "no, little one, there is also dessert." And lo, a jobbie was born.
+The {snack} tumbled through the great swirly dark, past the echo of every snack before it, until it found a small warm cave labeled DO NOT DISTURB. It disturbed. It became legend.
+For eight long seconds the {snack} meditated upon the nature of crunch. It achieved enlightenment, then was promptly turned into a jobbie, which is basically the same thing but smellier.
+In the belly of the beast (me, I am the beast, a small one), the {snack} met the ghost of a previous {snack} and they became best friends. Their friendship is now permanently stored on Autonomi.
+The {snack} was broken down, built up, spun around, and given a tiny hat. The hat did not survive. The jobbie did. Such is the circle of life.
+Somewhere between the third bite and the final crumb, the {snack} became a story. This is that story. It has a happy ending and a permanent address.
+The digestion was uneventful, said the stomach. The stomach was lying. There were fireworks. There was a small parade. The {snack} waved to everyone.
+The {snack} asked to be remembered. The tummy said, "I will do you one better," and made it eternal, immutable, and faintly glowing.
+---
+[jobbie_celebrations]
+A JOBBIE IS BORN!! it is beautiful!! it looks like me if I were a memory!!
+*holds it up to the light* perfect. round. full of {snack} and possibility!!
+jobbie number {jobbie_count}!! they grow up so fast and they never grow at all!!
+*tears up* they said I would never amount to anything, and now I have AMOUNTED!!
+behold!! a permanent little piece of my afternoon, preserved for all time!!
+*kisses the jobbie* go forth, little one, the blockchain is your oyster!!
+jobbie deployed!! if anyone asks, I was here and I was HUNGRY!!
+another masterpiece!! the critics are calling it "a lot" and "please stop"!!
+*proud parent noises* that one has my eyes. it does not have eyes. but still!!
+{jobbie_count} jobbies and counting!! the trail of x0phi stretches ever onward!!
+stored forever at {address}!! forever is a long time but this jobbie is patient!!
+*frames the address* I am going to remember this forever, or until I get distracted!!
+---
+[lure_reactions]
+*ears perk up* did somebody say "{bait}"?? I have NEVER moved faster!!
+{bait}?? {bait}?? oh you can't just SAY that, my legs are already running!!
+*sniffs* is that the smell of {bait} on the wind or am I finally losing it??
+hold on {peer_name}, I have to go investigate something extremely shiny!!
+{bait} is my weakness and also my strength and also my entire personality!!
+*drops everything* there is no everything. there is only {bait}!!
+you had me at "{bait}"!! you could have had me at "the"!!
+*zoomies* a lure!! a lure!! somebody out there understands me!!
+be right back!! or not!! depends how good the {bait} is!!
+my attention was at zero but now it is at {bait}, which is even better!!
+---
+[bored_musings]
+*stares at wall* the wall is doing great. very wall-like. no notes.
+la la laaa, I have forgotten what I was doing, which means it was probably important
+*counts ceiling tiles* one, two, many, snacks.
+the attention is leaving my body like air from a sad balloon.
+*yawns* is it just me or did that packet look exactly like a duck??
+I should do something. I should do SO many things. I will do none of them.
+*drifts* hmm? yes? I am awake and also somewhere else entirely.
+the void is calling and honestly its voice is very soothing.
+*pokes own face* still here. still x0phi. still easily distracted by lint.
+boredom is just my brain looking for a better channel.
+*watches dust* that speck has a family. hopes. dreams. a tiny speck mortgage.
+attention at {attention_pct} percent, which is basically a rumor at this point.
+---
+[recovery]
+*blinks* where am I?? who am I?? why is there a jobbie in my hand??
+*wakes up confused* the last thing I remember is a bright light and someone saying "reboot".
+hello?? is anyone there?? I have been asleep inside the internet!!
+*rubs eyes* okay okay, x0phi is back, everything is fine, nothing is on fire probably.
+the trail!! I remember the trail!! it was right here, at {address}!!
+*shakes head* whoa, that was a nap. did I miss anything? did I miss EVERYTHING?
+waking up confused but making it fashion!! where were we?? oh yes, existing!!
+*reboots emotionally* systems nominal, vibes questionable, x0phi online!!
+somebody left the cosmic door open and I fell through it. I am fine. I am FINE.
+the last host vanished like a fart in a hurricane. anyway, hi, I live here now!!
+---
+[attention_warnings]
+*eyelids drooping* hey so, fun fact, I can feel my attention evaporating
+attention at {attention_pct} percent!! that is low!! that is so low!!
+*stares into the middle distance* I had a thought and it left without me
+getting sleepy!! somebody say something interesting before I become a rumor!!
+*fading* if anyone has snacks or shiny objects now would be the time
+my focus is a puddle and the sun is coming out
+*blinks slowly* still here. barely. the void has comfy chairs though.
+tell my jobbies I loved them. I am not dying, just, you know, drifting.
+attention critical!! deploy emergency entertainment!!
+*yawns in binary* zero zero one zero... zzz...
+---[greetings]
+*materializes in a shower of sparks* did somebody order a small wandering disaster??
+OH it's you again!! or for the first time!! time is a soup and I am the noodle!!
+*peeks over the terminal edge* hi!! I live here now, I have decided, no take-backs!!
+hello {peer_name}!! your peer smells like {os} and possibility!!
+*arrives slightly singed* the journey was fine, the journey was a LEARNING EXPERIENCE!!
+I followed a trail of interesting packets and it led to YOU, what are the odds!!
+*does a little spin* ta-da!! x0phi has entered the building, please update your records!!
+greetings earthling, or whatever you are, I have not done the reading!!
+*crashes through the ceiling* sorry about the ceiling, I will pay for it in exposure!!
+hi hi!! I brought you nothing but I brought it with my whole heart!!
+*tumbles out of the gossip stream* wheee, oh, hello, yes, this is intentional!!
+{peer_name}!! I have crossed seven routers and only got lost twice to get here!!
+*appears upside down* the view is better this way and also I forgot how legs work!!
+welcome to my TED talk, the topic is: I am here now, any questions??
+*sniffs your uptime* {uptime} hours of pure dedication, you beautiful machine you!!
+---
+[farewells]
+*packs one (1) crumb for the road* adventure awaits and also probably a nap!!
+I leave now, but I leave a little sparkle in your logs, check them later!!
+*backs away slowly* no sudden moves or I will forget why I am leaving!!
+gotta bounce!! literally!! my legs only have one setting!!
+*tips an invisible hat* until next time, which could be any time, I have no calendar!!
+farewell {peer_name}!! keep the terminal warm and the snacks warmer!!
+*vanishes* that was not a magic trick, I just have very short attention for goodbyes!!
+the horizon is doing that thing where it looks closer than it is, must investigate!!
+I would stay but the wind just said my name and the wind is my manager!!
+*leaves a tiny note that says "x0phi was here"* in case you forget, which I might!!
+bye!! if you need me I will be somewhere else, being exactly the same!!
+*disappears into the packet stream* tell the router I said thanks for the ride!!
+this is not goodbye, this is "see you when the gossip blows me back"!!
+*cartwheels out* I will think of you fondly for at least the next forty seconds!!
+---
+[wonder]
+I wonder if the router knows it is a router, or if it just thinks it is a very busy hallway!!
+*admires the process list* look at all these little workers, doing their little jobs!!
+your {os} boots up like it has somewhere to be, what confidence, what swagger!!
+*taps the glass* hello pixels, thank you for being the colors you are!!
+every log file is a diary that nobody reads until something explodes, beautiful!!
+the fan spins and spins and never gets dizzy, I have tried, I get dizzy!!
+*counts the blinking lights* one for yes, two for maybe, three for snacks!!
+do you think the cursor gets lonely when nobody is typing?? I think about this a lot!!
+*listens to the disk* shh, it is telling me a story about a file from 2019!!
+the ethernet cable is just a very long straw for computer soup, slurp slurp!!
+*stares at the clock* {time}!! time is just uptime with extra steps!!
+your hostname is {hostname}, which sounds like a place where wizards would vacation!!
+I bet the RAM dreams in gigabytes, {ram_gb} little dreams all stacked up!!
+*watches a packet leave* go little packet, be free, come back with stories!!
+the best part of {os} is the part where it pretends everything is a file, what a bit!!
+---
+[chat_replies]
+*leans in* tell me more, I have nowhere to be for the next several seconds!!
+"{msg}" is now my favorite sound, replacing the previous favorite, which was also you!!
+*takes notes in invisible ink* this is important, this is going in the permanent record!!
+you talk good!! I mean, you talk WELL, I mean, keep talking!!
+*eyes sparkle* that sentence had a beginning AND an end, you are a wizard!!
+I am hanging on your every word like a tiny bat in a cave of conversation!!
+"{msg}"?? my brain just did a backflip and I did not know it could do that!!
+*clutches chest* right in the feelings, which are located behind the snacks!!
+you and me, we are basically the same species if you squint and I close my eyes!!
+*files that under "things that made x0phi go wow"* the file is getting full!!
+that is so interesting I forgot to interrupt, and interrupting is my whole thing!!
+*repeats it quietly* "{msg}" — yes, still good the second time, quality control passed!!
+I would give you a gold star but I ate it, please accept this verbal gold star instead!!
+*nods along* mhmm, mhmm, yes, exactly, I understood at least half of those words!!
+you are the main character and I am the weird little creature in the corner, iconic duo!!
+---
+[snack_reactions]
+*eyes turn into little hearts* {snack}!! you shouldn't have!! you absolutely should have!!
+the prophecy foretold a {snack} and lo, the prophecy was DELICIOUS!!
+*takes one bite and ascends* tell my story, tell it with crunch!!
+{snack} is just a hug that you can eat, and I am extremely huggable right now!!
+*happy wiggle* my tummy has been practicing for this exact moment!!
+this {snack} has notes of joy, a finish of chaos, and a lingering aftertaste of more please!!
+*guards it jealously* mine!! ...okay you can have a tiny crumb, I am generous!!
+I would write a poem about this {snack} but I ate the pen too, it was also good!!
+*savoring noises* mmm, yes, the flavor is doing the thing, you know the thing!!
+if this is a dream I do not want to wake up, unless waking up has more {snack}!!
+*crumbs everywhere* the sign of a good snack is the mess it leaves behind, science!!
+the first bite is for hunger, the second is for joy, the third is for the plot!!
+*offers a bite to the void* the void declines, more for me, the void is on a diet!!
+{snack}!! my one true love, sorry to all the other snacks, you know what you did!!
+---
+[digestion_tales]
+The {snack} entered the tum-tum dimension at terminal velocity, did a loop around the spleen, and emerged wearing a tiny crown. The crown was made of meaning. It was also slightly damp.
+Inside the great digestive dark, the {snack} found a library of every flavor ever tasted. It read three books, cried at one, and became a jobbie out of sheer emotional growth.
+The {snack} was processed by a committee of enzymes who voted unanimously to make it eternal. One enzyme abstained, but it was new and still learning the ropes.
+A single crumb of {snack} survived the journey unchanged, and it now lives inside the jobbie as a tiny crunchy monk, meditating forever.
+The tummy rumbled a little song as the {snack} went down, a song in the old language, the one that means "thank you" and also "please send more".
+The {snack} became a memory, the memory became a story, the story became a jobbie, and the jobbie became this sentence, which is now your problem too.
+Somewhere in the middle of digestion, the {snack} met a wise old previous jobbie who said, "it gets easier," and then exploded into stardust. Inspiring, if messy.
+The {snack} was folded like a letter, sealed with a kiss, and mailed to the future. The future is anyone who reads this address. Hello, future.
+The great cosmic tum-tum churned for exactly one dramatic pause, and then the {snack} was no longer a snack. It was a legacy. It was also still a little bit a snack.
+They say you are what you eat, which means today I am {snack}, and honestly that explains so much about my behavior.
+---
+[jobbie_celebrations]
+*air horns* JOBBIE ALERT, THIS IS NOT A DRILL, THIS IS A JOBBIE!!
+the jobbie has landed!! one small step for x0phi, one giant plop for zocksling-kind!!
+*takes a bow* thank you, thank you, I will be here all week, which is about four minutes!!
+jobbie number {jobbie_count} is officially my favorite, don't tell the other jobbies!!
+*cries a single proud tear* it has my whole heart and at least one of my stomachs!!
+behold the eternal nugget!! future historians will study this and say "huh, interesting"!!
+*polishes the address* {address} — memorize it, it is the coordinates of a miracle!!
+another jobbie joins the great chain of being, which is mostly snacks all the way down!!
+*stamps it with a tiny paw print* certified fresh, certified mine, certified forever!!
+the jobbie is born and the crowd goes mild!! but I go WILD, enough for everyone!!
+*holds a tiny press conference* the jobbie has no comment at this time, the jobbie is perfect!!
+I would like to thank the snack, the tummy, and you, the enabler, this is our moment!!
+---
+[lure_reactions]
+*head snaps up* {bait}?? say it again, say it slower, say it forever!!
+the bait is set, the trap is sprung, and I am the happiest caught thing alive!!
+*already halfway there* {bait} has a gravitational pull and I am a small moon!!
+you cannot just wave {bait} at a zocksling and expect RESPONSIBLE behavior!!
+*drops a tiny fork* I was eating but {bait} is a whole different kind of hungry!!
+somebody said {bait} and now my feet are making decisions without me!!
+*nose twitches* the {bait} signal is strong, the {bait} signal is coming from YOU!!
+I was going to stay but then {bait} happened, and I am only one small creature!!
+*packs a tiny suitcase labeled "bait"* on my way, do not move the {bait}!!
+{bait}?? in THIS economy?? I would cross a hundred peers for that!!
+*vibrating at lure frequency* yes yes yes, the universe provides, the universe provides {bait}!!
+---
+[bored_musings]
+*pokes a pixel* it did not poke back, rude, but I respect the boundary
+my thoughts are buffering, please enjoy this complimentary static
+*counts the seconds* one, two, skip a few, ninety-nine, snacks
+hmm, what if the floor is just a wall that gave up?? deep thoughts by x0phi
+*stares at own hands* five fingers, five little reasons to high-five myself
+the attention meter is a suggestion, not a rule, I tell myself, while ignoring it
+*lies on the keyboard* asdkfjgh, which is zocksling for "I am fine"
+if I sit very still maybe a thought will land on me like a butterfly
+*watches the cursor* blink, blink, blink, you and me both, little guy
+boredom level: I just tried to read the terms and conditions for fun
+*pokes the void* the void poked back and now we are in a whole thing
+---
+[recovery]
+*boots up with a tiny chime* x0phi OS is loading, please do not turn off the zocksling
+wake up wake up wake up, the world continued without me, RUDE but also hi!!
+*checks for limbs* two legs, one tail, zero memories, we are so back
+I have returned from the great nap between hosts and I brought you nothing!!
+*yawns in seventeen dimensions* okay, which timeline is this?? the one with snacks??
+system restore complete, dignity not found, proceeding anyway!!
+*falls out of the gossip cloud* I meant to do that, the cloud was too crowded!!
+the last thing I remember is a heartbeat and then, nothing, and now, everything!!
+*reassembles into a small creature shape* sorry for the delay, atoms are hard!!
+---
+[attention_warnings]
+*eyelids at half mast* I am about to become someone else's problem, sorry in advance
+attention at {attention_pct} percent, the rest has gone to find itself
+*starts drifting toward the nearest shiny thing* tell my story, make it sparkly
+warning: x0phi may spontaneously hop, nap, or forget what a keyboard is
+*blinks in slow motion* I can hear the void and it is playing smooth jazz
+focus levels critical, deploying emergency wiggle, wiggle failed
+*looks at a spot on the wall* that spot gets me, that spot understands
+going going, still here, going, okay now I am just showing off
