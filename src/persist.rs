@@ -1,4 +1,4 @@
-//! Local persistence: `~/.local/share/x0xling/`.
+//! Local persistence: platform data directory / `x0xling/`.
 //!
 //! Holds the last known x0phi state for recovery after a restart, plus
 //! orphaned jobbies that could not reach Autonomi.
@@ -16,10 +16,9 @@ pub struct SavedState {
 }
 
 pub fn data_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".local/share/x0xling")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("x0xling")
 }
 
 pub fn state_path() -> PathBuf {
@@ -78,5 +77,10 @@ mod tests {
         let parsed: SavedState = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.latest_jobbie_addr.as_deref(), Some("ab12"));
         assert_eq!(parsed.jobbie_count, 4);
+    }
+    #[test]
+    fn data_dir_ends_with_x0xling() {
+        let dir = data_dir();
+        assert!(dir.ends_with("x0xling"), "unexpected data dir: {}", dir.display());
     }
 }

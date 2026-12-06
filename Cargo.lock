@@ -8098,6 +8098,7 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
+ "dirs 7.0.0",
  "futures-util",
  "hostname",
  "rand 0.9.5",

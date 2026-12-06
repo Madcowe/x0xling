@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use rand::SeedableRng;
-use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{
     Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
@@ -699,6 +699,7 @@ async fn terminal_loop(app: Arc<Mutex<App>>, stdout: &mut io::Stdout) -> Result<
                 let Some(Ok(event)) = maybe_event else { continue };
                 let mut app = app.lock().await;
                 match event {
+                    Event::Key(KeyEvent { kind, .. }) if kind != KeyEventKind::Press => {}
                     Event::Key(KeyEvent { code: KeyCode::Char('c'), modifiers, .. })
                         if modifiers.contains(KeyModifiers::CONTROL) =>
                     {

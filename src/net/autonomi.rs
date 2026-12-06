@@ -218,36 +218,42 @@ impl CliAutStore {
 impl AutStore for CliAutStore {
     async fn upload_public(&self, data: &[u8]) -> Result<String> {
         let path = temp_path("x0xling-upload", "bin");
-        tokio::fs::write(&path, data)
-            .await
-            .map_err(|e| aut_err(format!("temp write failed: {e}")))?;
-        let result = self.upload_file_public(&path).await;
+        let result = async {
+            tokio::fs::write(&path, data)
+                .await
+                .map_err(|e| aut_err(format!("temp write failed: {e}")))?;
+            self.upload_file_public(&path).await
+        }
+        .await;
         let _ = tokio::fs::remove_file(&path).await;
         result
     }
 
     async fn download(&self, address: &str) -> Result<Vec<u8>> {
         let path = temp_path("x0xling-download", "bin");
-        let child = self
-            .base_cmd()
-            .args(["file", "download", address, "-o"])
-            .arg(&path)
-            .output();
-        let output = tokio::time::timeout(std::time::Duration::from_secs(60), child)
-            .await
-            .map_err(|_| aut_err("ant file download timed out"))?
-            .map_err(|e| aut_err(format!("failed to run ant file download: {e}")))?;
-        if !output.status.success() {
-            return Err(aut_err(format!(
-                "ant file download failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
+        let result = async {
+            let child = self
+                .base_cmd()
+                .args(["file", "download", address, "-o"])
+                .arg(&path)
+                .output();
+            let output = tokio::time::timeout(std::time::Duration::from_secs(60), child)
+                .await
+                .map_err(|_| aut_err("ant file download timed out"))?
+                .map_err(|e| aut_err(format!("failed to run ant file download: {e}")))?;
+            if !output.status.success() {
+                return Err(aut_err(format!(
+                    "ant file download failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
+            tokio::fs::read(&path)
+                .await
+                .map_err(|e| aut_err(format!("reading downloaded file failed: {e}")))
         }
-        let data = tokio::fs::read(&path)
-            .await
-            .map_err(|e| aut_err(format!("reading downloaded file failed: {e}")))?;
+        .await;
         let _ = tokio::fs::remove_file(&path).await;
-        Ok(data)
+        result
     }
 }
 
@@ -286,9 +292,10 @@ fn is_hex_address(s: &str) -> bool {
 }
 
 fn which_ant() -> Option<PathBuf> {
+    let exe_name = format!("ant{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
-        let candidate = dir.join("ant");
+        let candidate = dir.join(&exe_name);
         if candidate.is_file() {
             return Some(candidate);
         }

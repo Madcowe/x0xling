@@ -112,10 +112,10 @@ pub struct X0xClient {
 }
 
 impl X0xClient {
-    /// Discover a local x0xd from its data directory.
+    /// Discover a local x0xd from its platform data directory.
     ///
-    /// Linux default: `~/.local/share/x0x/`; named instance:
-    /// `~/.local/share/x0x-{name}/`. Reads `api.port` and `api-token`.
+    /// Looks under `x0x/` or `x0x-{name}/` in the OS data dir. Reads
+    /// `api.port` and `api-token`.
     pub fn discover(name: Option<&str>) -> Result<Self> {
         let dir = x0x_data_dir(name)?;
         let port_path = dir.join("api.port");
@@ -304,14 +304,13 @@ fn parse_sse_line(line: &str, topic: &str) -> Option<SseEvent> {
 }
 
 fn x0x_data_dir(name: Option<&str>) -> Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| X0xError("HOME is not set; cannot locate x0x data dir".into()))?;
+    let base = dirs::data_dir()
+        .ok_or_else(|| X0xError("cannot determine data directory; HOME/APPDATA not set".into()))?;
     let dir_name = match name {
         Some(n) if !n.is_empty() => format!("x0x-{n}"),
         _ => "x0x".to_string(),
     };
-    Ok(home.join(".local/share").join(dir_name))
+    Ok(base.join(dir_name))
 }
 
 #[cfg(test)]
@@ -334,5 +333,16 @@ mod tests {
         let ping = r#"data: {"type":"system.health_verdict","data":{}}"#;
         assert!(parse_sse_line(ping, "x0xling").is_none());
         assert!(parse_sse_line(": keepalive", "x0xling").is_none());
+    }
+    #[test]
+    fn data_dirs_use_platform_data_directory() {
+        let default_dir = x0x_data_dir(None).unwrap();
+        let named_dir = x0x_data_dir(Some("local")).unwrap();
+        assert!(default_dir.ends_with("x0x"), "unexpected data dir: {}", default_dir.display());
+        assert!(
+            named_dir.ends_with("x0x-local"),
+            "unexpected named data dir: {}",
+            named_dir.display()
+        );
     }
 }
