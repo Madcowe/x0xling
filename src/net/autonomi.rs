@@ -66,23 +66,70 @@ pub trait AutStore: Send + Sync {
     async fn download(&self, address: &str) -> Result<Vec<u8>>;
 }
 
+/// Extra CLI flags that target a specific network (devnet, testnet).
+#[derive(Debug, Clone, Default)]
+pub struct NetworkConfig {
+    /// Path to the devnet manifest JSON (passed as `--devnet-manifest`).
+    pub devnet_manifest: Option<PathBuf>,
+}
+
+impl NetworkConfig {
+    /// Read the local test wallet from the devnet manifest, when present.
+    fn devnet_secret_key(&self) -> Option<String> {
+        let path = self.devnet_manifest.as_ref()?;
+        let raw = std::fs::read_to_string(path).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&raw).ok()?;
+        manifest
+            .pointer("/evm/wallet_private_key")
+            .and_then(|key| key.as_str())
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+    }
+}
+
 #[derive(Clone)]
 pub struct CliAutStore {
     binary: PathBuf,
+    network: NetworkConfig,
+    secret_key: Option<String>,
 }
 
 impl CliAutStore {
     /// Discover `ant` on PATH and verify it is the Autonomi client.
     pub fn discover() -> Result<Self> {
+        Self::discover_with(NetworkConfig::default())
+    }
+
+    /// Discover `ant` on PATH, targeting the network described by `network`.
+    pub fn discover_with(network: NetworkConfig) -> Result<Self> {
         let binary = which_ant().ok_or_else(|| {
             aut_err("`ant` CLI not found on PATH — feeding and trail are unavailable")
         })?;
-        Ok(Self { binary })
+        let secret_key = secret_key_for_devnet(&network, std::env::var_os("SECRET_KEY").is_some());
+        Ok(Self {
+            binary,
+            network,
+            secret_key,
+        })
+    }
+
+    /// Build a command with global network flags applied before subcommand args.
+    fn base_cmd(&self) -> Command {
+        let mut cmd = Command::new(&self.binary);
+        if let Some(manifest) = &self.network.devnet_manifest {
+            cmd.arg("--devnet-manifest").arg(manifest);
+            cmd.arg("--allow-loopback");
+            cmd.arg("--evm-network").arg("local");
+        }
+        if let Some(secret_key) = &self.secret_key {
+            cmd.env("SECRET_KEY", secret_key);
+        }
+        cmd
     }
 
     /// Verify the binary answers as the Autonomi network client.
     pub async fn verify(&self) -> Result<String> {
-        let child = Command::new(&self.binary).arg("--version").output();
+        let child = self.base_cmd().arg("--version").output();
         let output = tokio::time::timeout(std::time::Duration::from_secs(10), child)
             .await
             .map_err(|_| aut_err("ant --version timed out"))?
@@ -103,7 +150,8 @@ impl CliAutStore {
 
     /// Wallet address if one is configured (public info only).
     pub async fn has_wallet(&self) -> Option<String> {
-        let child = Command::new(&self.binary)
+        let child = self
+            .base_cmd()
             .args(["wallet", "address"])
             .output();
         let output = tokio::time::timeout(std::time::Duration::from_secs(10), child)
@@ -119,7 +167,8 @@ impl CliAutStore {
 
     /// Quote the cost of uploading `path` (free, no wallet needed).
     pub async fn cost(&self, path: &Path) -> Result<CostEstimate> {
-        let child = Command::new(&self.binary)
+        let child = self
+            .base_cmd()
             .args(["file", "cost"])
             .arg(path)
             .arg("--json")
@@ -141,9 +190,11 @@ impl CliAutStore {
 
     /// Upload a file publicly and return its hex address.
     pub async fn upload_file_public(&self, path: &Path) -> Result<String> {
-        // `SECRET_KEY` is inherited from the environment untouched; it is
-        // never read, copied, or logged by this process.
-        let child = Command::new(&self.binary)
+        // A user-provided SECRET_KEY is inherited untouched. In devnet mode
+        // only, a missing key is filled from the manifest's local test wallet
+        // on the child command; it is never read back or logged here.
+        let child = self
+            .base_cmd()
             .args(["file", "upload"])
             .arg(path)
             .args(["--public", "--json"])
@@ -177,7 +228,8 @@ impl AutStore for CliAutStore {
 
     async fn download(&self, address: &str) -> Result<Vec<u8>> {
         let path = temp_path("x0xling-download", "bin");
-        let child = Command::new(&self.binary)
+        let child = self
+            .base_cmd()
             .args(["file", "download", address, "-o"])
             .arg(&path)
             .output();
@@ -244,6 +296,14 @@ fn which_ant() -> Option<PathBuf> {
     None
 }
 
+/// Use the manifest's local test wallet only when the user supplied no key.
+fn secret_key_for_devnet(network: &NetworkConfig, user_key_present: bool) -> Option<String> {
+    if user_key_present {
+        return None;
+    }
+    network.devnet_secret_key()
+}
+
 fn temp_path(prefix: &str, ext: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -275,5 +335,39 @@ mod tests {
             "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9"
         );
         assert!(parse_upload_address("no address here").is_err());
+    }
+
+    #[test]
+    fn devnet_supplies_local_test_wallet_only_without_user_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest,
+            r#"{"evm":{"wallet_private_key":"local-test-key"}}"#,
+        )
+        .unwrap();
+        let network = NetworkConfig {
+            devnet_manifest: Some(manifest),
+        };
+
+        assert_eq!(
+            secret_key_for_devnet(&network, false).as_deref(),
+            Some("local-test-key")
+        );
+        assert!(secret_key_for_devnet(&network, true).is_none());
+    }
+
+    #[test]
+    fn no_wallet_fallback_outside_devnet_or_with_empty_key() {
+        let default_network = NetworkConfig::default();
+        assert!(secret_key_for_devnet(&default_network, false).is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("manifest.json");
+        std::fs::write(&manifest, r#"{"evm":{"wallet_private_key":""}}"#).unwrap();
+        let network = NetworkConfig {
+            devnet_manifest: Some(manifest),
+        };
+        assert!(secret_key_for_devnet(&network, false).is_none());
     }
 }

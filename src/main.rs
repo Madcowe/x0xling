@@ -20,6 +20,10 @@ struct Cli {
     #[arg(long)]
     x0x_name: Option<String>,
 
+    /// Path to Autonomi devnet manifest JSON (local testing)
+    #[arg(long)]
+    devnet_manifest: Option<std::path::PathBuf>,
+
     /// JSON output for all subcommands
     #[arg(long, global = true)]
     json: bool,
@@ -84,8 +88,17 @@ async fn main() {
         );
     }
 
+    if !json {
+        if let Some(manifest) = &cli.devnet_manifest {
+            eprintln!("⚠ devnet mode: {}", manifest.display());
+        }
+    }
+
     // Non-fatal: Autonomi storage may be unavailable.
-    let store = match CliAutStore::discover() {
+    let network = x0xling::net::autonomi::NetworkConfig {
+        devnet_manifest: cli.devnet_manifest.clone(),
+    };
+    let store = match CliAutStore::discover_with(network) {
         Ok(store) => match store.verify().await {
             Ok(_) => Some(store),
             Err(e) => {
