@@ -71,7 +71,7 @@ impl App {
 
     fn publish(&self, message: &GossipMessage) {
         let client = self.client.clone();
-        let bytes = message.to_bytes();
+        let bytes = message.to_bytes().unwrap_or_default(); // infallible: all fields are primitives/strings
         tokio::spawn(async move {
             let _ = client.publish(X0XLING_TOPIC, &bytes).await;
         });
@@ -79,7 +79,7 @@ impl App {
 
     fn publish_local(&self, message: &GossipMessage) {
         let client = self.client.clone();
-        let bytes = message.to_bytes();
+        let bytes = message.to_bytes().unwrap_or_default(); // infallible: all fields are primitives/strings
         tokio::spawn(async move {
             let _ = client.publish(LOCAL_RESP_TOPIC, &bytes).await;
         });
@@ -197,16 +197,8 @@ impl App {
                 if self.hosting {
                     let snack = snack.clone();
                     self.handle_feed(message.from_agent.clone(), snack).await;
-                } else {
-                    let response = GossipMessage::new(
-                        &self.own_agent_id,
-                        MessageKind::FeedAccepted {
-                            snack: snack.clone(),
-                            reaction: "*is not here right now*".into(),
-                        },
-                    );
-                    self.publish_local(&response);
                 }
+                // When not hosting, don't reply — the CLI times out and reports correctly.
             }
             _ => {}
         }
@@ -614,15 +606,19 @@ pub async fn run(config: InteractiveConfig) -> Result<(), String> {
                 }
                 guard.tick().await;
 
-                // Drain jobbie requests onto a background task so the
-                // potentially slow ant subprocess never blocks the UI lock.
                 let pending = std::mem::take(&mut guard.pending_jobbies);
-                for (snack, feeder_agent, tale) in pending {
+                if !pending.is_empty() {
                     let app = app.clone();
                     let store = guard.store.clone();
-                    let xophi = guard.xophi.clone();
                     tokio::spawn(async move {
-                        App::create_jobbie(app, store, xophi, feeder_agent, snack, tale).await;
+                        for (snack, feeder_agent, tale) in pending {
+                            // Re-read live state each time to avoid chain forks.
+                            let xophi = {
+                                let guard = app.lock().await;
+                                guard.xophi.clone()
+                            };
+                            App::create_jobbie(app.clone(), store.clone(), xophi, feeder_agent, snack, tale).await;
+                        }
                     });
                 }
 
@@ -881,7 +877,12 @@ fn short_id(id: &str) -> String {
     if id.len() <= 12 {
         id.to_string()
     } else {
-        format!("{}…{}", &id[..6], &id[id.len() - 4..])
+        let head: String = id.chars().take(6).collect();
+        let tail: String = {
+            let n = id.chars().count();
+            if n >= 4 { id.chars().skip(n - 4).collect() } else { String::new() }
+        };
+        format!("{head}…{tail}")
     }
 }
 

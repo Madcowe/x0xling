@@ -20,8 +20,9 @@ pub async fn local_request(
     timeout: Duration,
 ) -> Option<GossipMessage> {
     let mut stream = client.subscribe_sse(LOCAL_RESP_TOPIC).await.ok()?;
+    // infallible: all fields are primitives/strings
     client
-        .publish(LOCAL_CMD_TOPIC, &request.to_bytes())
+        .publish(LOCAL_CMD_TOPIC, &request.to_bytes().unwrap_or_default())
         .await
         .ok()?;
     let deadline = tokio::time::sleep(timeout);
@@ -112,8 +113,9 @@ pub async fn lure(client: &X0xClient, own_agent_id: &str, bait: &str, json_outpu
             bait_text: bait.to_string(),
         },
     );
+    // infallible: all fields are primitives/strings
     client
-        .publish(X0XLING_TOPIC, &message.to_bytes())
+        .publish(X0XLING_TOPIC, &message.to_bytes().unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
     if json_output {
@@ -176,8 +178,9 @@ pub async fn feed(
             snack: snack.to_string(),
         },
     );
+    // infallible: all fields are primitives/strings
     client
-        .publish(LOCAL_CMD_TOPIC, &request.to_bytes())
+        .publish(LOCAL_CMD_TOPIC, &request.to_bytes().unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
 
@@ -265,14 +268,14 @@ pub async fn trail(
     json_output: bool,
 ) -> Result<(), String> {
     let Some(store) = store else {
-        return Err(trail_error("autonomi_unavailable", "Autonomi is unavailable (ant CLI not found); cannot read the trail.", json_output));
+        return trail_error("autonomi_unavailable", "Autonomi is unavailable (ant CLI not found); cannot read the trail.", json_output);
     };
 
     let address = match address {
         Some(addr) => addr,
         None => {
             let Some(client) = client else {
-                return Err(trail_error("no_address", "no address given and x0xd is unavailable to discover one.", json_output));
+                return trail_error("no_address", "no address given and x0xd is unavailable to discover one.", json_output);
             };
             let mut log = MessageLog::default();
             if let Ok(mut stream) = client.subscribe_sse(X0XLING_TOPIC).await {
@@ -299,7 +302,7 @@ pub async fn trail(
             }) {
                 Some(addr) => addr,
                 None => {
-                    return Err(trail_error("no_jobbies", "no jobbie address known yet. Pass one: x0xling trail <address>", json_output));
+                    return trail_error("no_jobbies", "no jobbie address known yet. Pass one: x0xling trail <address>", json_output);
                 }
             }
         }
@@ -307,7 +310,7 @@ pub async fn trail(
 
     let trail = match crate::jobbie::fetch_trail(store, &address).await {
         Ok(trail) => trail,
-        Err(e) => return Err(trail_error("fetch_failed", &e, json_output)),
+        Err(e) => return trail_error("fetch_failed", &e, json_output),
     };
     if json_output {
         let value = serde_json::to_string(&trail).map_err(|e| e.to_string())?;
@@ -318,12 +321,12 @@ pub async fn trail(
     Ok(())
 }
 
-fn trail_error(code: &str, message: &str, json_output: bool) -> String {
+fn trail_error(code: &str, message: &str, json_output: bool) -> Result<(), String> {
     if json_output {
         println!("{}", json!({ "ok": false, "error": code, "message": message }));
-        String::new()
+        Ok(())
     } else {
-        message.to_string()
+        Err(message.to_string())
     }
 }
 

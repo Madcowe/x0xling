@@ -5,7 +5,7 @@
 //! same [`AutStore`] trait over `ant-core`'s local devnet.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -305,11 +305,8 @@ fn secret_key_for_devnet(network: &NetworkConfig, user_key_present: bool) -> Opt
 }
 
 fn temp_path(prefix: &str, ext: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    std::env::temp_dir().join(format!("{prefix}-{}-{nanos}.{ext}", std::process::id()))
+    let id = Uuid::new_v4();
+    std::env::temp_dir().join(format!("{prefix}-{}-{id}.{ext}", std::process::id()))
 }
 
 #[cfg(test)]

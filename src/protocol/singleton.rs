@@ -8,10 +8,11 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use futures_util::Stream;
 use rand::Rng;
 use rand::seq::IndexedRandom;
 
-use crate::net::x0x::{X0XLING_TOPIC, X0xClient};
+use crate::net::x0x::{SseEvent, X0XLING_TOPIC, X0xClient};
 use crate::protocol::messages::{GossipMessage, MessageKind, MessageLog};
 
 pub const LISTEN_WINDOW: Duration = Duration::from_secs(5);
@@ -24,7 +25,8 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        // A broken pre-epoch clock must make heartbeats stale, never immortal.
+        .unwrap_or(u64::MAX)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +141,7 @@ impl HostTracker {
     pub fn observe(&mut self, msg: &GossipMessage) {
         if let MessageKind::Heartbeat {
             attention_pct,
-            visiting_agent,
+            visiting_agent: _,
             latest_jobbie_addr,
             jobbie_count,
         } = &msg.kind
@@ -149,9 +151,6 @@ impl HostTracker {
             self.attention_pct = *attention_pct;
             self.jobbie_count = *jobbie_count;
             self.latest_jobbie_addr = latest_jobbie_addr.clone();
-            if let Some(visiting) = visiting_agent {
-                self.host_agent = Some(visiting.clone());
-            }
         }
     }
 
@@ -173,24 +172,20 @@ pub struct HatchOutcome {
     pub recovered_jobbie_addr: Option<String>,
 }
 
-/// Step 1–2: subscribe and listen 5s for an existing x0phi.
+/// Step 1–2: listen 5s for an existing x0phi on the shared SSE stream.
 ///
 /// Returns `Some(host)` when a heartbeat/hatch claim was heard.
 pub async fn listen_for_life(
-    client: &X0xClient,
+    stream: &mut (impl Stream<Item = SseEvent> + Unpin),
     log: &mut MessageLog,
     tracker: &mut HostTracker,
 ) -> Option<String> {
-    let mut stream = match client.subscribe_sse(X0XLING_TOPIC).await {
-        Ok(stream) => stream,
-        Err(_) => return None,
-    };
     let deadline = tokio::time::sleep(LISTEN_WINDOW);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
             _ = &mut deadline => return None,
-            event = futures_util::StreamExt::next(&mut stream) => {
+            event = futures_util::StreamExt::next(stream) => {
                 let event = event?;
                 let Some(bytes) = event.payload_bytes() else { continue };
                 let Some(msg) = GossipMessage::from_bytes(&bytes) else { continue };
@@ -221,24 +216,25 @@ pub async fn run_hatch_tiebreak(
     own_agent_id: &str,
     log: &mut MessageLog,
     tracker: &mut HostTracker,
+    stream: &mut (impl Stream<Item = SseEvent> + Unpin),
 ) -> HatchDecision {
     let attempt = GossipMessage::new(own_agent_id, MessageKind::HatchAttempt {});
-    let _ = client.publish(X0XLING_TOPIC, &attempt.to_bytes()).await;
+    // infallible: all fields are primitives/strings
+    let attempt_bytes = attempt.to_bytes().unwrap_or_default();
+    let _ = client.publish(X0XLING_TOPIC, &attempt_bytes).await;
     log.insert(attempt);
 
     let mut attempts: HashSet<String> = HashSet::new();
     attempts.insert(own_agent_id.to_string());
 
-    let Ok(mut stream) = client.subscribe_sse(X0XLING_TOPIC).await else {
-        return HatchDecision::Host;
-    };
     let deadline = tokio::time::sleep(TIEBREAK_WINDOW);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
             _ = &mut deadline => break,
-            event = futures_util::StreamExt::next(&mut stream) => {
-                let Some(event) = event else { break };
+            event = futures_util::StreamExt::next(stream) => {
+                // Without a stream we cannot see competing attempts; never self-elect.
+                let Some(event) = event else { return HatchDecision::Observe };
                 let Some(bytes) = event.payload_bytes() else { continue };
                 let Some(msg) = GossipMessage::from_bytes(&bytes) else { continue };
                 match &msg.kind {
@@ -280,7 +276,20 @@ pub async fn listen_before_hatch(
     tracker: &mut HostTracker,
     saved_jobbie_addr: Option<String>,
 ) -> HatchOutcome {
-    if let Some(host) = listen_for_life(client, log, tracker).await {
+    let mut stream = match client.subscribe_sse(X0XLING_TOPIC).await {
+        Ok(stream) => stream,
+        Err(_) => {
+            // An SSE outage hides existing hosts and competitors, so self-electing
+            // could create multiple singleton hosts. Observe until a later retry.
+            return HatchOutcome {
+                decision: HatchDecision::Observe,
+                host_agent: tracker.host_agent.clone(),
+                recovered_jobbie_addr: tracker.latest_jobbie_addr.clone(),
+            };
+        }
+    };
+
+    if let Some(host) = listen_for_life(&mut stream, log, tracker).await {
         return HatchOutcome {
             decision: HatchDecision::Observe,
             host_agent: Some(host),
@@ -288,7 +297,7 @@ pub async fn listen_before_hatch(
         };
     }
 
-    match run_hatch_tiebreak(client, own_agent_id, log, tracker).await {
+    match run_hatch_tiebreak(client, own_agent_id, log, tracker, &mut stream).await {
         HatchDecision::Observe => HatchOutcome {
             decision: HatchDecision::Observe,
             host_agent: tracker.host_agent.clone(),
@@ -296,7 +305,11 @@ pub async fn listen_before_hatch(
         },
         HatchDecision::Host => {
             let claimed = GossipMessage::new(own_agent_id, MessageKind::HatchClaimed {});
-            let _ = client.publish(X0XLING_TOPIC, &claimed.to_bytes()).await;
+            // infallible: all fields are primitives/strings
+            let claimed_bytes = claimed.to_bytes().unwrap_or_default();
+            if let Err(e) = client.publish(X0XLING_TOPIC, &claimed_bytes).await {
+                eprintln!("warning: failed to announce hatch claim: {e}");
+            }
             log.insert(claimed);
             tracker.host_agent = Some(own_agent_id.to_string());
             tracker.last_heartbeat_ms = Some(now_ms());

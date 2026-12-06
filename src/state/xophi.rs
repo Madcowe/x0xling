@@ -366,7 +366,12 @@ fn short_peer(id: &str) -> String {
     if id.len() <= 12 {
         id.to_string()
     } else {
-        format!("{}…{}", &id[..6], &id[id.len() - 4..])
+        let head: String = id.chars().take(6).collect();
+        let tail: String = {
+            let n = id.chars().count();
+            if n >= 4 { id.chars().skip(n - 4).collect() } else { String::new() }
+        };
+        format!("{head}…{tail}")
     }
 }
 

@@ -11,6 +11,7 @@ use crate::protocol::messages::GossipMessage;
 use crate::state::xophi::Xophi;
 
 pub const JOBBIE_VERSION: u8 = 1;
+const MAX_TRAIL_DEPTH: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Jobbie {
@@ -185,6 +186,9 @@ pub async fn fetch_trail(store: &dyn AutStore, address: &str) -> Result<Vec<Jobb
     let mut visited = std::collections::HashSet::new();
 
     while let Some(addr) = current {
+        if trail.len() >= MAX_TRAIL_DEPTH {
+            return Err(format!("trail exceeds maximum depth ({MAX_TRAIL_DEPTH}); possible adversarial chain"));
+        }
         if !visited.insert(addr.clone()) {
             break; // cycle guard
         }

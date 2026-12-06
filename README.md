@@ -68,6 +68,25 @@ ant dev stop
 Local devnet data is ephemeral — stopping the network loses anything stored on
 it.
 
+### 5. Reset x0xling state between devnets
+
+With the current code, add this to your devnet reset script before restarting
+`x0xling`:
+
+```bash
+rm -f "$HOME/.local/share/x0xling/state.json"
+```
+
+This path is relative to your user home directory, not the `~/autonomi-local`
+install directory or the x0xling checkout. Removing the state file clears the
+stale Autonomi address and resets `jobbie_count` to zero, so the next jobbie
+starts a new chain with `previous_jobbie: null`.
+
+Orphan files under `$HOME/.local/share/x0xling/orphan-jobbies/` do not affect
+the new chain; keep them for possible recovery. A test-specific
+`X0XLING_DATA_DIR` override could give every test run fresh storage
+automatically, but that override is not implemented yet.
+
 ### Notes
 
 - `--devnet-manifest` adds `--allow-loopback --evm-network local` to every `ant`

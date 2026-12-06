@@ -20,6 +20,7 @@ pub const X0XLING_TOPIC: &str = "x0xling";
 pub const LOCAL_CMD_TOPIC: &str = "local:x0xling/cmd";
 /// Same-daemon topic: interactive process → CLI responses.
 pub const LOCAL_RESP_TOPIC: &str = "local:x0xling/resp";
+const MAX_SSE_BUFFER: usize = 1_048_576;
 
 #[derive(Debug, Clone)]
 pub struct X0xError(pub String);
@@ -238,6 +239,14 @@ impl X0xClient {
                     match state.inner.next().await {
                         Some(Ok(chunk)) => {
                             state.buffer.push_str(&String::from_utf8_lossy(&chunk));
+                            if state.buffer.len() > MAX_SSE_BUFFER {
+                                // Drop oversized data and resync at the next line boundary.
+                                if let Some(pos) = state.buffer.rfind('\n') {
+                                    state.buffer.drain(..=pos);
+                                } else {
+                                    state.buffer.clear();
+                                }
+                            }
                         }
                         Some(Err(_)) | None => return None,
                     }

@@ -39,8 +39,13 @@ impl SavedState {
     pub fn save(&self) -> std::io::Result<()> {
         let dir = data_dir();
         std::fs::create_dir_all(&dir)?;
-        let json = serde_json::to_string_pretty(self).unwrap_or_default();
-        std::fs::write(state_path(), json)
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let path = state_path();
+        let tmp = dir.join(format!(".state-{}.json.tmp", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, &json)?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
     }
 }
 
@@ -53,8 +58,9 @@ pub fn save_orphan(jobbie: &Jobbie) -> std::io::Result<PathBuf> {
         jobbie.jobbie_number,
         uuid::Uuid::new_v4()
     ));
-    let json = serde_json::to_string_pretty(jobbie).unwrap_or_default();
-    std::fs::write(&path, json)?;
+    let json = serde_json::to_string_pretty(jobbie)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&path, &json)?;
     Ok(path)
 }
 

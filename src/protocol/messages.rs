@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::protocol::singleton::now_ms;
 
 pub const MESSAGE_LOG_CAPACITY: usize = 500;
+const MAX_GOSSIP_STRING_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GossipMessage {
@@ -31,12 +32,13 @@ impl GossipMessage {
         }
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_default()
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(self).map_err(|e| format!("gossip serialize failed: {e}"))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        serde_json::from_slice(bytes).ok()
+        let msg: GossipMessage = serde_json::from_slice(bytes).ok()?;
+        strings_within_limit(&msg).then_some(msg)
     }
 
     pub fn kind_name(&self) -> &'static str {
@@ -54,6 +56,45 @@ impl GossipMessage {
             MessageKind::HatchClaimed { .. } => "hatch_claimed",
         }
     }
+}
+
+fn strings_within_limit(msg: &GossipMessage) -> bool {
+    let max = MAX_GOSSIP_STRING_BYTES;
+    let kind_ok = match &msg.kind {
+        MessageKind::Heartbeat {
+            latest_jobbie_addr,
+            visiting_agent,
+            ..
+        } => {
+            latest_jobbie_addr.as_ref().is_none_or(|s| s.len() <= max)
+                && visiting_agent.as_ref().is_none_or(|s| s.len() <= max)
+        }
+        MessageKind::Arrival { host_agent } => host_agent.len() <= max,
+        MessageKind::Departure {
+            from_agent,
+            to_agent,
+            reason,
+        } => {
+            from_agent.len() <= max
+                && to_agent.as_ref().is_none_or(|s| s.len() <= max)
+                && reason.len() <= max
+        }
+        MessageKind::Lure { bait_text } => bait_text.len() <= max,
+        MessageKind::Chat { text } | MessageKind::ChatReply { text } => text.len() <= max,
+        MessageKind::FeedOffer { snack } => snack.len() <= max,
+        MessageKind::FeedAccepted { snack, reaction } => {
+            snack.len() <= max && reaction.len() <= max
+        }
+        MessageKind::JobbieBorn {
+            autonomi_addr,
+            snack,
+            tale_preview,
+        } => {
+            autonomi_addr.len() <= max && snack.len() <= max && tale_preview.len() <= max
+        }
+        MessageKind::HatchAttempt {} | MessageKind::HatchClaimed {} => true,
+    };
+    kind_ok && msg.id.len() <= max && msg.from_agent.len() <= max
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,7 +217,7 @@ mod tests {
                 jobbie_count: 3,
             },
         );
-        let parsed = GossipMessage::from_bytes(&msg.to_bytes()).unwrap();
+        let parsed = GossipMessage::from_bytes(&msg.to_bytes().unwrap()).unwrap();
         assert_eq!(parsed.id, msg.id);
         assert!(matches!(
             parsed.kind,
