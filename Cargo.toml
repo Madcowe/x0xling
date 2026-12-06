@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "x0xling"
 path = "src/lib.rs"
 
+[features]
+default = ["web"]
+web = ["dep:axum", "dep:rust-embed", "dep:tower-http", "dep:ant-fold"]
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -29,6 +33,11 @@ futures-util = "0.3"
 uuid = { version = "1", features = ["v4", "serde"] }
 async-trait = "0.1"
 dirs = "7"
+axum = { version = "0.8", features = ["ws"], optional = true }
+rust-embed = { version = "8", optional = true }
+tower-http = { version = "0.6", features = ["cors"], optional = true }
+ant-fold = { path = "../ant-nav/ant-fold", optional = true }
+xor_name = "5"
 
 [dev-dependencies]
 ant-core = { version = "0.17", features = ["devnet"] }

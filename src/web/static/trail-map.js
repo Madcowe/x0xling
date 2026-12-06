@@ -1,0 +1,386 @@
+/* global window, document, navigator */
+(function () {
+  "use strict";
+
+  const NS = "http://www.w3.org/2000/svg";
+  const MIN_ZOOM = 1;
+  const MAX_ZOOM = 10000;
+
+  function svgEl(name, attrs) {
+    const el = document.createElementNS(NS, name);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      el.setAttribute(key, String(value));
+    }
+    return el;
+  }
+
+  function clamp(value, low, high) {
+    return Math.max(low, Math.min(high, value));
+  }
+
+  function shortAddress(address) {
+    if (!address || address.length <= 18) return address || "";
+    return `${address.slice(0, 10)}…${address.slice(-8)}`;
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[ch]);
+  }
+
+  function TrailMap(options) {
+    this.svg = options.svg;
+    this.stage = options.stage;
+    this.tooltip = options.tooltip;
+    this.empty = options.empty;
+    this.error = options.error;
+    this.center = { x: 0.5, y: 0.5 };
+    this.zoom = 1;
+    this.data = { jobbies: [], xophi: null, error: null };
+    this.addresses = new Set();
+    this.pointers = new Map();
+    this.panStart = null;
+    this.pinchStart = null;
+    this.hideTimer = null;
+    this.bind();
+    this.render();
+  }
+
+  TrailMap.prototype.bind = function () {
+    this.svg.addEventListener("wheel", (event) => this.onWheel(event), { passive: false });
+    this.svg.addEventListener("pointerdown", (event) => this.onPointerDown(event));
+    this.svg.addEventListener("pointermove", (event) => this.onPointerMove(event));
+    this.svg.addEventListener("pointerup", (event) => this.onPointerUp(event));
+    this.svg.addEventListener("pointercancel", (event) => this.onPointerUp(event));
+    this.svg.addEventListener("dblclick", (event) => this.onDoubleClick(event));
+    this.tooltip.addEventListener("mouseenter", () => this.cancelHide());
+    this.tooltip.addEventListener("mouseleave", () => this.scheduleHide());
+    this.tooltip.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-copy-address]");
+      if (!target) return;
+      const address = target.getAttribute("data-copy-address");
+      if (address && navigator.clipboard) {
+        navigator.clipboard.writeText(address).then(() => {
+          target.textContent = "copied!";
+          setTimeout(() => { target.textContent = shortAddress(address); }, 900);
+        }).catch(() => {});
+      }
+    });
+    window.addEventListener("resize", () => this.applyViewBox());
+  };
+
+  TrailMap.prototype.applyViewBox = function () {
+    const width = 1 / this.zoom;
+    const height = 1 / this.zoom;
+    this.svg.setAttribute(
+      "viewBox",
+      `${this.center.x - width / 2} ${this.center.y - height / 2} ${width} ${height}`,
+    );
+  };
+
+  TrailMap.prototype.screenToWorld = function (clientX, clientY) {
+    const matrix = this.svg.getScreenCTM();
+    if (!matrix) return { x: this.center.x, y: this.center.y };
+    const point = this.svg.createSVGPoint();
+    point.x = clientX;
+    point.y = clientY;
+    const world = point.matrixTransform(matrix.inverse());
+    return { x: world.x, y: world.y };
+  };
+
+  TrailMap.prototype.zoomAt = function (clientX, clientY, factor) {
+    const oldZoom = this.zoom;
+    const nextZoom = clamp(oldZoom * factor, MIN_ZOOM, MAX_ZOOM);
+    if (nextZoom === oldZoom) return;
+    const world = this.screenToWorld(clientX, clientY);
+    const ratio = oldZoom / nextZoom;
+    this.center.x = world.x - (world.x - this.center.x) * ratio;
+    this.center.y = world.y - (world.y - this.center.y) * ratio;
+    this.zoom = nextZoom;
+    this.clampCenter();
+    this.applyViewBox();
+    this.render();
+  };
+
+  TrailMap.prototype.clampCenter = function () {
+    const half = 0.5 / this.zoom;
+    const margin = half * 0.85;
+    this.center.x = clamp(this.center.x, 0.5 - margin, 0.5 + margin);
+    this.center.y = clamp(this.center.y, 0.5 - margin, 0.5 + margin);
+  };
+
+  TrailMap.prototype.onWheel = function (event) {
+    event.preventDefault();
+    this.zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.2 : 1 / 1.2);
+  };
+
+  TrailMap.prototype.onDoubleClick = function (event) {
+    event.preventDefault();
+    this.zoomAt(event.clientX, event.clientY, 3);
+  };
+
+  TrailMap.prototype.onPointerDown = function (event) {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    this.svg.setPointerCapture(event.pointerId);
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.pointers.size === 1) {
+      this.panStart = {
+        x: event.clientX,
+        y: event.clientY,
+        cx: this.center.x,
+        cy: this.center.y,
+      };
+      this.svg.classList.add("dragging");
+    } else if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.pinchStart = {
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+        zoom: this.zoom,
+      };
+      this.panStart = null;
+    }
+  };
+
+  TrailMap.prototype.onPointerMove = function (event) {
+    if (!this.pointers.has(event.pointerId)) return;
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    if (this.pointers.size === 2 && this.pinchStart) {
+      const [a, b] = [...this.pointers.values()];
+      const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const midX = (a.x + b.x) / 2;
+      const midY = (a.y + b.y) / 2;
+      const world = this.screenToWorld(midX, midY);
+      const nextZoom = clamp(
+        this.pinchStart.zoom * (distance / Math.max(1, this.pinchStart.distance)),
+        MIN_ZOOM,
+        MAX_ZOOM,
+      );
+      const ratio = this.zoom / nextZoom;
+      this.center.x = world.x - (world.x - this.center.x) * ratio;
+      this.center.y = world.y - (world.y - this.center.y) * ratio;
+      this.zoom = nextZoom;
+      this.clampCenter();
+      this.applyViewBox();
+      this.render();
+      return;
+    }
+
+    if (this.panStart && this.pointers.size === 1) {
+      const matrix = this.svg.getScreenCTM();
+      const scale = matrix && matrix.a ? Math.abs(matrix.a) : 1;
+      this.center.x = this.panStart.cx - (event.clientX - this.panStart.x) / scale;
+      this.center.y = this.panStart.cy - (event.clientY - this.panStart.y) / scale;
+      this.clampCenter();
+      this.applyViewBox();
+      this.render();
+    }
+  };
+
+  TrailMap.prototype.onPointerUp = function (event) {
+    this.pointers.delete(event.pointerId);
+    if (this.pointers.size === 0) {
+      this.panStart = null;
+      this.pinchStart = null;
+      this.svg.classList.remove("dragging");
+    } else if (this.pointers.size === 1) {
+      const remaining = [...this.pointers.values()][0];
+      this.panStart = {
+        x: remaining.x,
+        y: remaining.y,
+        cx: this.center.x,
+        cy: this.center.y,
+      };
+      this.pinchStart = null;
+    }
+  };
+
+  TrailMap.prototype.reset = function () {
+    this.center = { x: 0.5, y: 0.5 };
+    this.zoom = 1;
+    this.applyViewBox();
+    this.render();
+  };
+
+  TrailMap.prototype.setData = function (data) {
+    const incoming = Array.isArray(data?.jobbies) ? data.jobbies : [];
+    const oldAddresses = this.addresses;
+    this.data = {
+      jobbies: incoming,
+      xophi: data?.xophi || null,
+      error: data?.error || null,
+    };
+    this.addresses = new Set(incoming.map((jobbie) => jobbie.address));
+    this.render(oldAddresses);
+  };
+
+  TrailMap.prototype.showTooltip = function (jobbie, circle) {
+    this.cancelHide();
+    const rect = circle.getBoundingClientRect();
+    const stageRect = this.stage.getBoundingClientRect();
+    const coords = jobbie.coords || [0, 0];
+    this.tooltip.innerHTML = `
+      <h3>Jobbie #${escapeHtml(jobbie.number)} · ${escapeHtml(jobbie.snack)}</h3>
+      <p class="tooltip-address" data-copy-address="${escapeHtml(jobbie.address)}"
+         title="Click to copy">${escapeHtml(shortAddress(jobbie.address))}</p>
+      <p class="tooltip-meta">x: ${Number(coords[0]).toFixed(4)}, y: ${Number(coords[1]).toFixed(4)}</p>
+      <p class="tooltip-meta">${escapeHtml(jobbie.timestamp || "unknown time")}</p>
+      <p class="tooltip-meta">feeder: ${escapeHtml(shortAddress(jobbie.feeder))}</p>
+      <p class="tooltip-tale">${escapeHtml(jobbie.tale_preview || "")}</p>`;
+    this.tooltip.hidden = false;
+    const width = this.tooltip.offsetWidth || 300;
+    const height = this.tooltip.offsetHeight || 140;
+    let left = rect.left - stageRect.left + rect.width / 2 + 14;
+    let top = rect.top - stageRect.top - height / 2;
+    if (left + width > stageRect.width - 8) left = rect.left - stageRect.left - width - 14;
+    left = clamp(left, 8, Math.max(8, stageRect.width - width - 8));
+    top = clamp(top, 8, Math.max(8, stageRect.height - height - 8));
+    this.tooltip.style.left = `${left}px`;
+    this.tooltip.style.top = `${top}px`;
+  };
+
+  TrailMap.prototype.scheduleHide = function () {
+    this.cancelHide();
+    this.hideTimer = setTimeout(() => { this.tooltip.hidden = true; }, 140);
+  };
+
+  TrailMap.prototype.cancelHide = function () {
+    if (this.hideTimer) {
+      clearTimeout(this.hideTimer);
+      this.hideTimer = null;
+    }
+  };
+
+  TrailMap.prototype.render = function (oldAddresses) {
+    this.applyViewBox();
+    while (this.svg.firstChild) this.svg.removeChild(this.svg.firstChild);
+
+    const scale = Math.max(1, Math.min(this.svg.clientWidth || 1, this.svg.clientHeight || 1)) * this.zoom;
+    const unit = 1 / scale;
+    const radius = 8 * unit;
+    const stroke = 1.4 * unit;
+    const fontSize = 12 * unit;
+
+    const definitions = svgEl("defs");
+    const gridPattern = svgEl("pattern", {
+      id: "fold-grid",
+      width: 0.125,
+      height: 0.125,
+      patternUnits: "userSpaceOnUse",
+    });
+    gridPattern.appendChild(svgEl("path", {
+      d: "M 0.125 0 L 0 0 0 0.125",
+      fill: "none",
+      stroke: "#373754",
+      "stroke-width": 0.0007,
+      opacity: 0.45,
+    }));
+    definitions.appendChild(gridPattern);
+    this.svg.appendChild(definitions);
+
+    this.svg.appendChild(svgEl("rect", {
+      x: 0, y: 0, width: 1, height: 1,
+      fill: "url(#fold-grid)",
+      stroke: "#373754",
+      "stroke-width": 0.001,
+    }));
+
+    const jobbies = this.data.jobbies;
+    const byAddress = new Map(jobbies.map((jobbie) => [jobbie.address, jobbie]));
+    const lines = svgEl("g", { class: "trail-lines" });
+    for (const jobbie of jobbies) {
+      if (!jobbie.coords || !jobbie.previous_address) continue;
+      const previous = byAddress.get(jobbie.previous_address);
+      if (!previous || !previous.coords) continue;
+      lines.appendChild(svgEl("line", {
+        x1: jobbie.coords[0],
+        y1: 1 - jobbie.coords[1],
+        x2: previous.coords[0],
+        y2: 1 - previous.coords[1],
+        class: "trail-link",
+        "stroke-width": stroke,
+      }));
+    }
+    this.svg.appendChild(lines);
+
+    const points = svgEl("g", { class: "trail-points" });
+    const numbers = jobbies.map((jobbie) => Number(jobbie.number) || 0);
+    const minNumber = numbers.length ? Math.min(...numbers) : 0;
+    const maxNumber = numbers.length ? Math.max(...numbers) : 1;
+    const span = Math.max(1, maxNumber - minNumber);
+    const labelled = this.zoom > 5;
+
+    jobbies.forEach((jobbie, index) => {
+      if (!jobbie.coords) return;
+      const t = (Number(jobbie.number || 0) - minNumber) / span;
+      const hue = 282 + (152 - 282) * t;
+      const color = `hsl(${hue} 78% ${58 + 6 * t}%)`;
+      const group = svgEl("g", { class: "trail-jobbie" });
+      const circle = svgEl("circle", {
+        cx: jobbie.coords[0],
+        cy: 1 - jobbie.coords[1],
+        r: radius,
+        fill: color,
+        stroke: "#141426",
+        "stroke-width": Math.max(0.0002, 1.5 * unit),
+      });
+      if (oldAddresses && !oldAddresses.has(jobbie.address)) {
+        group.classList.add("new");
+      }
+      group.appendChild(circle);
+      if (labelled) {
+        const label = svgEl("text", {
+          x: jobbie.coords[0] + radius * 1.35,
+          y: 1 - jobbie.coords[1] - radius * .8,
+          class: "trail-label",
+          "font-size": fontSize,
+        });
+        label.textContent = `#${jobbie.number}`;
+        group.appendChild(label);
+      }
+      group.addEventListener("mouseenter", () => this.showTooltip(jobbie, circle));
+      group.addEventListener("mouseleave", () => this.scheduleHide());
+      points.appendChild(group);
+    });
+    this.svg.appendChild(points);
+
+    if (this.data.xophi?.coords) {
+      const [x, y] = this.data.xophi.coords;
+      const marker = svgEl("g", { class: "xophi-marker" });
+      marker.appendChild(svgEl("circle", {
+        cx: x,
+        cy: 1 - y,
+        r: radius * 1.7,
+        class: "xophi-pulse",
+      }));
+      const face = svgEl("text", {
+        x,
+        y: 1 - y - radius * 1.7,
+        class: "xophi-face",
+        "font-size": fontSize * 1.15,
+        "text-anchor": "middle",
+      });
+      face.textContent = "( x 0 x )";
+      marker.appendChild(face);
+      const tag = svgEl("text", {
+        x,
+        y: 1 - y + radius * 2.8,
+        class: "trail-label",
+        "font-size": fontSize * .85,
+        "text-anchor": "middle",
+        fill: "#c471ed",
+      });
+      tag.textContent = "x0phi";
+      marker.appendChild(tag);
+      this.svg.appendChild(marker);
+    }
+
+    const hasJobs = jobbies.length > 0;
+    this.empty.hidden = hasJobs;
+    this.error.hidden = !this.data.error;
+    this.error.textContent = this.data.error || "";
+  };
+
+  window.TrailMap = TrailMap;
+})();

@@ -180,7 +180,13 @@ fn orphan_jobbie(xophi: &mut Xophi, jobbie: Jobbie, reason: &str) -> JobbieOutco
 }
 
 /// Walk `previous_jobbie` links from `address`, newest first.
-pub async fn fetch_trail(store: &dyn AutStore, address: &str) -> Result<Vec<Jobbie>, String> {
+///
+/// Each entry pairs the jobbie with the storage address it was fetched from;
+/// that address is the key for any follow-up reads (and for map coordinates).
+pub async fn fetch_trail(
+    store: &dyn AutStore,
+    address: &str,
+) -> Result<Vec<(String, Jobbie)>, String> {
     let mut trail = Vec::new();
     let mut current = Some(address.to_string());
     let mut visited = std::collections::HashSet::new();
@@ -199,18 +205,18 @@ pub async fn fetch_trail(store: &dyn AutStore, address: &str) -> Result<Vec<Jobb
         let jobbie: Jobbie = serde_json::from_slice(&bytes)
             .map_err(|e| format!("jobbie at {addr} is not valid JSON: {e}"))?;
         current = jobbie.previous_jobbie.clone();
-        trail.push(jobbie);
+        trail.push((addr, jobbie));
     }
     Ok(trail)
 }
 
 /// Format a trail for human display (one block per jobbie).
-pub fn format_trail_human(trail: &[Jobbie]) -> String {
+pub fn format_trail_human(trail: &[(String, Jobbie)]) -> String {
     if trail.is_empty() {
         return "No jobbies found. The trail is cold.".to_string();
     }
     let mut out = String::new();
-    for (i, jobbie) in trail.iter().enumerate() {
+    for (i, (_, jobbie)) in trail.iter().enumerate() {
         out.push_str(&format!(
             "{}. jobbie #{} — {}\n   snack: {}\n   tale:  {}\n   feeder: {}\n",
             i + 1,
@@ -304,15 +310,18 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let trail = runtime.block_on(fetch_trail(&FakeStore, "new")).unwrap();
         assert_eq!(trail.len(), 3);
-        assert_eq!(trail[0].snack, "new snack");
-        assert_eq!(trail[1].snack, "old snack");
-        assert_eq!(trail[2].snack, "loop snack");
+        assert_eq!(trail[0].0, "new");
+        assert_eq!(trail[0].1.snack, "new snack");
+        assert_eq!(trail[1].0, "old");
+        assert_eq!(trail[1].1.snack, "old snack");
+        assert_eq!(trail[2].0, "loop");
+        assert_eq!(trail[2].1.snack, "loop snack");
     }
 
     #[test]
     fn human_format_is_nonempty() {
         let jobbie = Jobbie::new("f", MachineAura::gather(), "snack", "tale", None, 1);
-        let text = format_trail_human(&[jobbie]);
+        let text = format_trail_human(&[("addr".into(), jobbie)]);
         assert!(text.contains("jobbie #1"));
         assert!(text.contains("snack"));
         assert_eq!(format_trail_human(&[]), "No jobbies found. The trail is cold.");

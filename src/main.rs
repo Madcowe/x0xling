@@ -33,6 +33,13 @@ struct Cli {
 enum Commands {
     /// Start interactive mode (default when no subcommand)
     Interactive,
+    /// Start the local web dashboard
+    #[cfg(feature = "web")]
+    Web {
+        /// Local TCP port for the dashboard
+        #[arg(long, default_value_t = 8420)]
+        port: u16,
+    },
     /// Show x0phi's current status
     Status,
     /// Broadcast a lure to tempt x0phi
@@ -46,6 +53,15 @@ enum Commands {
         /// Autonomi address to start from (default: latest known)
         address: Option<String>,
     },
+}
+
+fn load_xophi() -> Xophi {
+    let mut xophi = Xophi::new(PersonalityEngine::new(CORPUS), MachineAura::gather());
+    if let Some(saved) = SavedState::load() {
+        xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
+        xophi.jobbie_count = saved.jobbie_count;
+    }
+    xophi
 }
 
 #[tokio::main]
@@ -118,6 +134,8 @@ async fn main() {
 
     let command = cli.command.unwrap_or(Commands::Interactive);
     let interactive_mode = matches!(command, Commands::Interactive);
+    #[cfg(feature = "web")]
+    let interactive_mode = interactive_mode || matches!(command, Commands::Web { .. });
 
     let mut warn_no_wallet = false;
     if interactive_mode
@@ -129,21 +147,26 @@ async fn main() {
 
     let result = match command {
         Commands::Interactive => {
-            let saved = SavedState::load();
-            let mut xophi = Xophi::new(
-                PersonalityEngine::new(CORPUS),
-                MachineAura::gather(),
-            );
-            if let Some(saved) = saved {
-                xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
-                xophi.jobbie_count = saved.jobbie_count;
-            }
             interactive::run(InteractiveConfig {
                 client,
                 own_agent_id: agent.agent_id,
-                xophi,
+                xophi: load_xophi(),
                 store,
                 warn_no_wallet,
+            })
+            .await
+        }
+        #[cfg(feature = "web")]
+        Commands::Web { port } => {
+            x0xling::web::run(x0xling::web::WebConfig {
+                interactive: InteractiveConfig {
+                    client,
+                    own_agent_id: agent.agent_id,
+                    xophi: load_xophi(),
+                    store,
+                    warn_no_wallet,
+                },
+                port,
             })
             .await
         }

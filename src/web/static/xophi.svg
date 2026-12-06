@@ -1,0 +1,16 @@
+<!-- Standalone x0phi character source. The dashboard embeds equivalent SVG
+     at runtime so frames can be switched without external assets. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 120" role="img" aria-labelledby="title desc">
+  <title id="title">x0phi the zocksling</title>
+  <desc id="desc">A small magenta terminal creature: ( x 0 x ).</desc>
+  <g fill="currentColor" font-family="'Fira Code', 'Cascadia Code', monospace" text-anchor="middle">
+    <text class="face xophi-visiting" x="130" y="35" font-size="24" font-weight="700">( x 0 x )</text>
+    <text class="face xophi-visiting-bored" x="130" y="35" font-size="24" font-weight="700" visibility="hidden">( x _ x )</text>
+    <text class="face xophi-digesting" x="130" y="35" font-size="24" font-weight="700" visibility="hidden">( x o x )</text>
+    <text class="face xophi-sleeping" x="130" y="35" font-size="24" font-weight="700" visibility="hidden">( - _ - ) zZz</text>
+    <text class="face xophi-hopping" x="130" y="35" font-size="24" font-weight="700" visibility="hidden">( &gt; 0 &lt; )</text>
+    <text class="face xophi-unhatched" x="130" y="35" font-size="24" font-weight="700" visibility="hidden">( ? _ ? )</text>
+    <text class="body" x="130" y="75" font-size="21">/| _ _ |\</text>
+    <text class="feet" x="130" y="105" font-size="21"> |/   \|</text>
+  </g>
+</svg>

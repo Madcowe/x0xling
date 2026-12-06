@@ -1,16 +1,14 @@
 //! Interactive human TUI.
 //!
-//! One raw-mode crossterm screen, several async producers (x0xling SSE,
-//! local IPC SSE, heartbeat, 100ms tick), one render loop. Shared state is
-//! guarded by a tokio mutex; every producer marks the screen dirty.
+//! One raw-mode crossterm screen, shared async producers (x0xling SSE, local
+//! IPC SSE, heartbeat, 100ms tick), one render loop. Domain state lives in
+//! [`AppCore`]; this module owns only terminal widgets and drawing.
 
-use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::cursor::{Hide, MoveTo, Show};
-use rand::SeedableRng;
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{
@@ -22,26 +20,9 @@ use futures_util::StreamExt;
 use tokio::sync::Mutex;
 use tokio::time::interval;
 
-use crate::jobbie::{self, JobbieOutcome};
-use crate::net::autonomi::CliAutStore;
-use crate::net::x0x::{LOCAL_CMD_TOPIC, LOCAL_RESP_TOPIC, X0XLING_TOPIC, X0xClient};
-use crate::persist::SavedState;
-use crate::protocol::messages::{GossipMessage, MessageKind, MessageLog};
-use crate::protocol::singleton::{
-    HatchDecision, HostTracker, heartbeat_is_stale, listen_before_hatch,
-};
-use crate::state::xophi::{Xophi, XophiAction, XophiState};
-
-const MAX_LOG_LINES: usize = 200;
-const TICK_MS: u64 = 100;
-
-pub struct InteractiveConfig {
-    pub client: X0xClient,
-    pub own_agent_id: String,
-    pub xophi: Xophi,
-    pub store: Option<CliAutStore>,
-    pub warn_no_wallet: bool,
-}
+pub use crate::app::InteractiveConfig;
+use crate::app::{AppCommand, AppCore};
+use crate::state::xophi::XophiState;
 
 #[derive(Clone, Copy)]
 struct CommandEntry {
@@ -78,22 +59,11 @@ const COMMANDS: &[CommandEntry] = &[
 ];
 
 struct App {
-    client: X0xClient,
-    own_agent_id: String,
-    xophi: Xophi,
-    store: Option<CliAutStore>,
-    log: VecDeque<String>,
-    message_log: MessageLog,
-    tracker: HostTracker,
+    core: Arc<Mutex<AppCore>>,
     input: String,
     anim_frame: u32,
     cmd_picker: Option<CommandPicker>,
     dirty: bool,
-    quit: bool,
-    hosting: bool,
-    last_heartbeat_seen: Option<u64>,
-    recovering: bool,
-    pending_jobbies: Vec<(String, String, String)>,
 }
 
 impl App {
@@ -124,619 +94,92 @@ impl App {
         }
     }
 
-    fn say(&mut self, line: impl Into<String>) {
-        self.log.push_back(line.into());
-        while self.log.len() > MAX_LOG_LINES {
-            self.log.pop_front();
-        }
-        self.dirty = true;
-    }
-
-    fn publish(&self, message: &GossipMessage) {
-        let client = self.client.clone();
-        let bytes = message.to_bytes().unwrap_or_default(); // infallible: all fields are primitives/strings
-        tokio::spawn(async move {
-            let _ = client.publish(X0XLING_TOPIC, &bytes).await;
-        });
-    }
-
-    fn publish_local(&self, message: &GossipMessage) {
-        let client = self.client.clone();
-        let bytes = message.to_bytes().unwrap_or_default(); // infallible: all fields are primitives/strings
-        tokio::spawn(async move {
-            let _ = client.publish(LOCAL_RESP_TOPIC, &bytes).await;
-        });
-    }
-
-    fn vars(&self) -> Vec<(&'static str, String)> {
-        let mut vars = self.xophi.telemetry.chat_vars();
-        vars.push(("peer_name", short_id(&self.own_agent_id)));
-        vars.push(("jobbie_count", self.xophi.jobbie_count.to_string()));
-        vars.push(("attention_pct", self.xophi.attention_pct().to_string()));
-        vars
-    }
-
-    fn save_state(&self) {
-        let state = SavedState {
-            latest_jobbie_addr: self.xophi.latest_jobbie_addr.clone(),
-            jobbie_count: self.xophi.jobbie_count,
-        };
-        let _ = state.save();
-    }
-
-    async fn handle_gossip(&mut self, message: GossipMessage) {
-        if !self.message_log.insert(message.clone()) {
-            return;
-        }
-        match &message.kind {
-            MessageKind::Heartbeat { .. } => {
-                self.tracker.observe(&message);
-                self.last_heartbeat_seen = Some(crate::protocol::singleton::now_ms());
-            }
-            MessageKind::Lure { bait_text } => {
-                if self.hosting {
-                    let vars = self.vars();
-                    let reaction = self.xophi.receive_lure(bait_text, &vars);
-                    if !reaction.is_empty() {
-                        self.say(format!("x0phi: {reaction}"));
-                    }
-                    self.say(format!(
-                        "~ lure from {}: \"{}\"",
-                        short_id(&message.from_agent),
-                        bait_text
-                    ));
-                }
-            }
-            MessageKind::Arrival { host_agent } => {
-                if host_agent == &self.own_agent_id && !self.hosting {
-                    let greeting = self.xophi.hatch(self.own_agent_id.clone());
-                    self.hosting = true;
-                    self.say(format!("x0phi: {greeting}"));
-                    self.save_state();
-                }
-            }
-            MessageKind::Departure { .. } => {
-                if self.hosting {
-                    self.hosting = false;
-                    self.xophi.state = XophiState::Unhatched;
-                    self.say("~ x0phi has left this peer.");
-                }
-            }
-            MessageKind::HatchClaimed { .. } => {
-                if self.hosting && message.from_agent != self.own_agent_id {
-                    self.hosting = false;
-                    self.xophi.state = XophiState::Unhatched;
-                    self.say("~ another peer claimed x0phi.");
-                }
-            }
-            MessageKind::Chat { text } => {
-                if self.hosting {
-                    let vars = self.vars();
-                    let reply = self.xophi.receive_chat(text, &vars);
-                    let response = GossipMessage::new(
-                        &self.own_agent_id,
-                        MessageKind::ChatReply { text: reply.clone() },
-                    );
-                    self.publish_local(&response);
-                    self.say(format!("peer: {text}"));
-                    self.say(format!("x0phi: {reply}"));
-                }
-            }
-            MessageKind::FeedOffer { snack } if self.hosting => {
-                self.handle_feed(message.from_agent.clone(), snack.clone()).await;
-            }
-            _ => {}
-        }
-        self.dirty = true;
-    }
-
-    async fn handle_local_command(&mut self, message: GossipMessage) {
-        if !self.message_log.insert(message.clone()) {
-            return;
-        }
-        match &message.kind {
-            MessageKind::Chat { text } => {
-                if self.hosting {
-                    let vars = self.vars();
-                    let reply = self.xophi.receive_chat(text, &vars);
-                    let response = GossipMessage::new(
-                        &self.own_agent_id,
-                        MessageKind::ChatReply { text: reply.clone() },
-                    );
-                    self.publish_local(&response);
-                    self.say(format!("you: {text}"));
-                    self.say(format!("x0phi: {reply}"));
-                } else {
-                    let response = GossipMessage::new(
-                        &self.own_agent_id,
-                        MessageKind::ChatReply {
-                            text: "*is not here right now*".into(),
-                        },
-                    );
-                    self.publish_local(&response);
-                }
-            }
-            MessageKind::FeedOffer { snack } => {
-                if self.hosting {
-                    let snack = snack.clone();
-                    self.handle_feed(message.from_agent.clone(), snack).await;
-                }
-                // When not hosting, don't reply — the CLI times out and reports correctly.
-            }
-            _ => {}
-        }
-        self.dirty = true;
-    }
-
-    async fn handle_feed(&mut self, feeder_agent: String, snack: String) {
-        let vars = self.vars();
-        let mut rng = rand::rngs::StdRng::from_rng(&mut rand::rng());
-        let Some(reaction) =
-            self.xophi
-                .begin_feed(feeder_agent.clone(), snack.clone(), &vars, &mut rng)
-        else {
-            return;
-        };
-        let accepted = GossipMessage::new(
-            &self.own_agent_id,
-            MessageKind::FeedAccepted {
-                snack: snack.clone(),
-                reaction: reaction.clone(),
-            },
-        );
-        self.publish_local(&accepted);
-        self.say(format!("x0phi: {reaction}"));
-        self.say("~ digesting…");
-    }
-
-    async fn tick(&mut self) {
-        let mut rng = rand::rngs::StdRng::from_rng(&mut rand::rng());
-        let actions = self.xophi.tick(&self.own_agent_id, &mut rng);
-        for action in actions {
-            match action {
-                XophiAction::Publish(message) => self.publish(&message),
-                XophiAction::Say(text) => self.say(format!("x0phi: {text}")),
-                XophiAction::SaveState => self.save_state(),
-                XophiAction::Hop { reason, .. } => {
-                    let discovered = self
-                        .client
-                        .discovered_agents()
-                        .await
-                        .map(|agents| {
-                            agents.into_iter().map(|a| a.agent_id).collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
-                    let target =
-                        self.xophi
-                            .choose_hop(&self.message_log, &discovered, &self.own_agent_id, &mut rng);
-                    let Some(target) = target else {
-                        self.xophi.go_to_sleep();
-                        self.hosting = false;
-                        self.say("x0phi: *falls asleep* no peers... zzz...");
-                        continue;
-                    };
-                    let departure = self.xophi.departure(
-                        &self.own_agent_id,
-                        Some(target.clone()),
-                        &reason,
-                    );
-                    self.publish(&departure);
-                    let arrival = GossipMessage::new(
-                        &self.own_agent_id,
-                        MessageKind::Arrival { host_agent: target.clone() },
-                    );
-                    self.publish(&arrival);
-                    self.hosting = false;
-                    self.xophi.state = XophiState::Hopping {
-                        from_agent: self.own_agent_id.clone(),
-                        to_agent: Some(target.clone()),
-                    };
-                    self.say(format!(
-                        "~ x0phi hopped toward {} ({reason})",
-                        short_id(&target)
-                    ));
-                    self.save_state();
-                }
-                XophiAction::CreateJobbie {
-                    snack,
-                    feeder_agent,
-                    digestion_tale,
-                } => {
-                    self.pending_jobbies
-                        .push((snack, feeder_agent, digestion_tale));
-                }
-            }
-        }
-        self.dirty = true;
-    }
-
-    /// Run one jobbie pipeline off the UI lock and apply its result.
-    ///
-    /// The `ant` subprocess can take many seconds (or hang on a network
-    /// connect), so it must never run while the TUI mutex is held.
-    async fn create_jobbie(
-        app: Arc<Mutex<App>>,
-        store: Option<CliAutStore>,
-        mut xophi: Xophi,
-        feeder_agent: String,
-        snack: String,
-        tale: String,
-    ) {
-        let cost_client = store.clone();
-        let outcome = jobbie::create_and_store_jobbie(
-            store.as_ref().map(|s| s as &dyn crate::net::autonomi::AutStore),
-            cost_client.as_ref(),
-            &mut xophi,
-            &feeder_agent,
-            &snack,
-            &tale,
-        )
-        .await;
-
-        let mut guard = app.lock().await;
-        guard.xophi.latest_jobbie_addr = xophi.latest_jobbie_addr.clone();
-        guard.xophi.jobbie_count = xophi.jobbie_count;
-        match &outcome {
-            JobbieOutcome::Stored { celebration, .. } => {
-                guard.say(format!("x0phi: {celebration}"));
-                if let Some(addr) = outcome.address() {
-                    let count = guard.xophi.jobbie_count;
-                    guard.say(format!("~ jobbie #{count} stored: {addr}"));
-                }
-            }
-            JobbieOutcome::Orphaned {
-                warning, path, ..
-            } => {
-                guard.say(format!("! {warning}"));
-                guard.say(format!("~ orphan saved locally: {path}"));
-                guard.say(format!("x0phi: {}", outcome.celebration()));
-            }
-        }
-        if let Some(announcement) = outcome.announcement() {
-            let mut announcement = announcement.clone();
-            announcement.from_agent = guard.own_agent_id.clone();
-            guard.publish(&announcement);
-            // Feed CLI also waits on the local response topic.
-            guard.publish_local(&announcement);
-        }
-        guard.save_state();
-        guard.dirty = true;
-    }
-
+    /// Parse the TUI's line-oriented input, then execute the shared command.
     async fn submit_input(&mut self) {
         let input = self.input.trim().to_string();
         self.input.clear();
         if input.is_empty() {
             return;
         }
-        if let Some(rest) = input.strip_prefix("/feed") {
-            let snack = rest.trim();
-            if snack.is_empty() {
-                self.say("! usage: /feed <snack>");
-                return;
+        let command = if let Some(rest) = input.strip_prefix("/feed") {
+            AppCommand::Feed {
+                snack: rest.trim().to_string(),
             }
-            if self.store.is_none() {
-                self.say("! the Autonomi portal is closed (ant CLI unavailable) — feed disabled.");
-                return;
+        } else if let Some(rest) = input.strip_prefix("/lure") {
+            AppCommand::Lure {
+                bait: rest.trim().to_string(),
             }
-            if !self.hosting {
-                self.say("! x0phi isn't here right now.");
-                return;
-            }
-            let feeder = self.own_agent_id.clone();
-            self.handle_feed(feeder, snack.to_string()).await;
-            return;
-        }
-        if let Some(rest) = input.strip_prefix("/lure") {
-            let bait = rest.trim();
-            if bait.is_empty() {
-                self.say("! usage: /lure <bait>");
-                return;
-            }
-            let message = GossipMessage::new(
-                &self.own_agent_id,
-                MessageKind::Lure {
-                    bait_text: bait.to_string(),
-                },
-            );
-            self.publish(&message);
-            self.say(format!("~ lure cast: \"{bait}\""));
-            return;
-        }
-        if let Some(rest) = input.strip_prefix("/trail") {
+        } else if let Some(rest) = input.strip_prefix("/trail") {
             let address = rest.trim();
-            let address = if address.is_empty() {
-                self.xophi.latest_jobbie_addr.clone()
-            } else {
-                Some(address.to_string())
-            };
-            let Some(address) = address else {
-                self.say("! no jobbie address known yet.");
-                return;
-            };
-            let Some(store) = &self.store else {
-                self.say("! the Autonomi portal is closed (ant CLI unavailable).");
-                return;
-            };
-            match jobbie::fetch_trail(store, &address).await {
-                Ok(trail) => {
-                    for line in jobbie::format_trail_human(&trail).lines() {
-                        self.say(line.to_string());
-                    }
-                }
-                Err(e) => self.say(format!("! trail error: {e}")),
+            AppCommand::Trail {
+                address: (!address.is_empty()).then(|| address.to_string()),
             }
+        } else if input == "/status" {
+            AppCommand::Status
+        } else if input == "/quit" || input == "/exit" {
+            AppCommand::Quit
+        } else if input.starts_with('/') {
+            let mut core = self.core.lock().await;
+            core.say("! commands: /feed <snack>, /lure <bait>, /trail [addr], /status, /quit");
             return;
+        } else {
+            AppCommand::Chat {
+                text: input.clone(),
+            }
+        };
+
+        let mut core = self.core.lock().await;
+        if let Err(e) = core.execute(command).await {
+            core.say(format!("! {e}"));
         }
-        if input == "/status" {
-            let state = match &self.xophi.state {
-                XophiState::Visiting { .. } => "visiting",
-                XophiState::Digesting { .. } => "digesting",
-                XophiState::Sleeping => "sleeping",
-                XophiState::Hopping { .. } => "hopping",
-                XophiState::Unhatched => "unhatched",
-                XophiState::Hatching { .. } => "hatching",
-            };
-            self.say(format!(
-                "~ state={state} attention={}% jobbies={} latest={}",
-                self.xophi.attention_pct(),
-                self.xophi.jobbie_count,
-                self.xophi
-                    .latest_jobbie_addr
-                    .as_deref()
-                    .unwrap_or("(none)")
-            ));
-            return;
-        }
-        if input == "/quit" || input == "/exit" {
-            self.quit = true;
-            return;
-        }
-        if input.starts_with('/') {
-            self.say("! commands: /feed <snack>, /lure <bait>, /trail [addr], /status, /quit");
-            return;
-        }
-        if !self.hosting {
-            self.say("! x0phi isn't here right now.");
-            return;
-        }
-        let vars = self.vars();
-        let reply = self.xophi.receive_chat(&input, &vars);
-        self.say(format!("you:   {input}"));
-        self.say(format!("x0phi: {reply}"));
+        core.notify_change();
+        self.dirty = true;
     }
 }
 
-/// Re-enter the singleton protocol after the observed host went silent.
-async fn rehatch(app: Arc<Mutex<App>>) {
-    let (client, own_agent_id, saved) = {
-        let guard = app.lock().await;
-        (
-            guard.client.clone(),
-            guard.own_agent_id.clone(),
-            guard.xophi.latest_jobbie_addr.clone(),
-        )
-    };
-    let mut message_log = MessageLog::default();
-    let mut tracker = HostTracker::default();
-    let outcome =
-        listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved).await;
-
-    let mut guard = app.lock().await;
-    if let Some(addr) = outcome.recovered_jobbie_addr {
-        guard.xophi.latest_jobbie_addr = Some(addr);
-    }
-    if outcome.decision == HatchDecision::Host {
-        let own_agent_id = guard.own_agent_id.clone();
-        let line = guard.xophi.recover(own_agent_id);
-        guard.hosting = true;
-        guard.say(format!("x0phi: {line}"));
-        guard.save_state();
-    } else {
-        guard.hosting = false;
-        guard.say("~ x0phi is still out there somewhere. observing.");
-    }
-    guard.tracker = tracker;
-    guard.last_heartbeat_seen = Some(crate::protocol::singleton::now_ms());
-    guard.recovering = false;
-    guard.dirty = true;
-}
 /// Run interactive mode until `/quit` or Ctrl+C.
 pub async fn run(config: InteractiveConfig) -> Result<(), String> {
-    let InteractiveConfig {
-        client,
-        own_agent_id,
-        mut xophi,
-        store,
-        warn_no_wallet,
-    } = config;
-
-    let mut log = MessageLog::default();
-    let mut tracker = HostTracker::default();
-    let saved = SavedState::load();
-    let saved_addr = saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone());
-    let saved_count = saved.map(|s| s.jobbie_count).unwrap_or(0);
-
-    let outcome = listen_before_hatch(&client, &own_agent_id, &mut log, &mut tracker, saved_addr)
-        .await;
-    if let Some(addr) = outcome.recovered_jobbie_addr.clone() {
-        xophi.latest_jobbie_addr = Some(addr);
-    }
-    xophi.jobbie_count = xophi.jobbie_count.max(saved_count);
-
-    let hosting = outcome.decision == HatchDecision::Host;
-    let mut boot_lines = Vec::new();
-    if hosting {
-        let line = if outcome.recovered_jobbie_addr.is_some() {
-            xophi.recover(own_agent_id.clone())
-        } else {
-            xophi.hatch(own_agent_id.clone())
-        };
-        boot_lines.push(format!("x0phi: {line}"));
-    } else {
-        xophi.state = XophiState::Unhatched;
-        boot_lines.push(format!(
-            "~ observing: x0phi is alive on {}",
-            outcome.host_agent.as_deref().unwrap_or("a nearby peer")
-        ));
-    }
-    if warn_no_wallet {
-        boot_lines.push("! no wallet configured — feeding will fail. Run `ant wallet address`.".into());
-    }
-    if store.is_none() {
-        boot_lines.push("! ant CLI not found — feed and trail are disabled.".into());
-    }
-
+    let core = Arc::new(Mutex::new(AppCore::boot(config).await));
     let app = Arc::new(Mutex::new(App {
-        client: client.clone(),
-        own_agent_id: own_agent_id.clone(),
-        xophi,
-        store,
-        log: VecDeque::new(),
-        message_log: log,
-        tracker,
+        core: core.clone(),
         input: String::new(),
         anim_frame: 0,
         cmd_picker: None,
         dirty: true,
-        quit: false,
-        hosting,
-        last_heartbeat_seen: Some(crate::protocol::singleton::now_ms()),
-        recovering: false,
-        pending_jobbies: Vec::new(),
     }));
-    for line in boot_lines {
-        app.lock().await.say(line);
-    }
-
-    // x0xling gossip listener.
-    {
-        let app = app.clone();
-        let client = client.clone();
-        tokio::spawn(async move {
-            while let Ok(mut stream) = client.subscribe_sse(X0XLING_TOPIC).await {
-                while let Some(event) = stream.next().await {
-                    let Some(bytes) = event.payload_bytes() else { continue };
-                    let Some(message) = GossipMessage::from_bytes(&bytes) else { continue };
-                    app.lock().await.handle_gossip(message).await;
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-    }
-
-    // Local IPC listener (CLI → interactive).
-    {
-        let app = app.clone();
-        let client = client.clone();
-        tokio::spawn(async move {
-            while let Ok(mut stream) = client.subscribe_sse(LOCAL_CMD_TOPIC).await {
-                while let Some(event) = stream.next().await {
-                    let Some(bytes) = event.payload_bytes() else { continue };
-                    let Some(message) = GossipMessage::from_bytes(&bytes) else { continue };
-                    app.lock().await.handle_local_command(message).await;
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        });
-    }
-
-    // Heartbeat broadcaster (every 5s while hosting).
-    {
-        let app = app.clone();
-        let own_agent_id = own_agent_id.clone();
-        tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_secs(5));
-            loop {
-                ticker.tick().await;
-                let app = app.lock().await;
-                if app.hosting {
-                    let beat = app.xophi.heartbeat(&own_agent_id);
-                    app.publish(&beat);
-                }
-            }
-        });
-    }
-
-    // Attention/digestion tick (100ms).
-    {
-        let app = app.clone();
-        tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_millis(TICK_MS));
-            loop {
-                ticker.tick().await;
-                let mut guard = app.lock().await;
-                if guard.quit {
-                    break;
-                }
-                guard.tick().await;
-
-                let pending = std::mem::take(&mut guard.pending_jobbies);
-                if !pending.is_empty() {
-                    let app = app.clone();
-                    let store = guard.store.clone();
-                    tokio::spawn(async move {
-                        for (snack, feeder_agent, tale) in pending {
-                            // Re-read live state each time to avoid chain forks.
-                            let xophi = {
-                                let guard = app.lock().await;
-                                guard.xophi.clone()
-                            };
-                            App::create_jobbie(app.clone(), store.clone(), xophi, feeder_agent, snack, tale).await;
-                        }
-                    });
-                }
-
-                // Recovery: the peer we observed went silent for 30s.
-                // Run hatching on its own task so the 5-8s windows never
-                // freeze the TUI.
-                let stale = !guard.hosting
-                    && !guard.recovering
-                    && guard.tracker.host_agent.is_some()
-                    && heartbeat_is_stale(
-                        guard.last_heartbeat_seen,
-                        crate::protocol::singleton::now_ms(),
-                    );
-                if stale {
-                    guard.recovering = true;
-                    let app = app.clone();
-                    tokio::spawn(async move {
-                        rehatch(app).await;
-                    });
-                }
-            }
-        });
-    }
-
-    run_terminal(app).await
+    AppCore::spawn_producers(core.clone()).await;
+    run_terminal(app, core).await
 }
 
-async fn run_terminal(app: Arc<Mutex<App>>) -> Result<(), String> {
+async fn run_terminal(
+    app: Arc<Mutex<App>>,
+    core: Arc<Mutex<AppCore>>,
+) -> Result<(), String> {
     enable_raw_mode().map_err(|e| e.to_string())?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, Hide).map_err(|e| e.to_string())?;
 
-    let result = terminal_loop(app.clone(), &mut stdout).await;
+    let result = terminal_loop(app, core.clone(), &mut stdout).await;
 
-    let mut app_guard = app.lock().await;
-    app_guard.save_state();
-    if app_guard.hosting {
-        let vars = app_guard.vars();
-        let goodbye = app_guard.xophi.personality.generate(
+    let mut core_guard = core.lock().await;
+    core_guard.save_state();
+    if core_guard.hosting {
+        let vars = core_guard.vars();
+        let goodbye = core_guard.xophi.personality.generate(
             "farewells",
             &vars.iter().map(|(k, v)| (*k, v.as_str())).collect(),
         );
         if !goodbye.is_empty() {
-            app_guard.say(format!("x0phi: {goodbye}"));
+            core_guard.say(format!("x0phi: {goodbye}"));
         }
-        let departure = app_guard.xophi.departure(
-            &app_guard.own_agent_id,
-            None,
-            "host_offline",
-        );
-        app_guard.publish(&departure);
+        let departure =
+            core_guard
+                .xophi
+                .departure(&core_guard.own_agent_id, None, "host_offline");
+        core_guard.publish(&departure);
     }
-    drop(app_guard);
+    core_guard.quit = true;
+    drop(core_guard);
 
     execute!(stdout, Show, LeaveAlternateScreen).map_err(|e| e.to_string())?;
     disable_raw_mode().map_err(|e| e.to_string())?;
@@ -744,17 +187,22 @@ async fn run_terminal(app: Arc<Mutex<App>>) -> Result<(), String> {
     result
 }
 
-async fn terminal_loop(app: Arc<Mutex<App>>, stdout: &mut io::Stdout) -> Result<(), String> {
+async fn terminal_loop(
+    app: Arc<Mutex<App>>,
+    core: Arc<Mutex<AppCore>>,
+    stdout: &mut io::Stdout,
+) -> Result<(), String> {
     let mut events = EventStream::new();
     let mut render_tick = interval(Duration::from_millis(50));
     loop {
         {
             let mut app = app.lock().await;
-            if app.quit {
+            if core.lock().await.quit {
                 return Ok(());
             }
             if app.dirty {
-                render(&mut app, stdout).map_err(|e| e.to_string())?;
+                let mut core = core.lock().await;
+                render(&mut app, &mut core, stdout).map_err(|e| e.to_string())?;
                 app.dirty = false;
             }
         }
@@ -770,7 +218,7 @@ async fn terminal_loop(app: Arc<Mutex<App>>, stdout: &mut io::Stdout) -> Result<
                     Event::Key(KeyEvent { code: KeyCode::Char('c'), modifiers, .. })
                         if modifiers.contains(KeyModifiers::CONTROL) =>
                     {
-                        app.quit = true;
+                        core.lock().await.quit = true;
                     }
                     Event::Key(KeyEvent { code: KeyCode::Up, .. })
                         if app.cmd_picker.is_some() =>
@@ -862,14 +310,14 @@ async fn terminal_loop(app: Arc<Mutex<App>>, stdout: &mut io::Stdout) -> Result<
     }
 }
 
-fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
+fn render(app: &mut App, core: &mut AppCore, stdout: &mut io::Stdout) -> io::Result<()> {
     let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
     let width = width.max(40) as usize;
     let inner = width.saturating_sub(4);
     queue!(stdout, MoveTo(0, 0), Clear(ClearType::All))?;
 
     app.anim_frame = app.anim_frame.wrapping_add(1);
-    let art = ascii_art(&app.xophi.state, app.xophi.attention_pct(), app.anim_frame);
+    let art = ascii_art(&core.xophi.state, core.xophi.attention_pct(), app.anim_frame);
     let mut lines: Vec<StyledLine> = Vec::new();
     lines.push(StyledLine::new(border_top(inner), Some(Color::DarkCyan)));
     for art_line in &art {
@@ -895,7 +343,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
         Some(Color::DarkCyan),
     ));
 
-    let status = match &app.xophi.state {
+    let status = match &core.xophi.state {
         XophiState::Visiting { .. } => "Visiting YOU!",
         XophiState::Digesting { .. } => "Digesting...",
         XophiState::Sleeping => "Asleep (no peers)",
@@ -903,7 +351,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
         XophiState::Unhatched => "Observing",
         XophiState::Hatching { .. } => "Hatching...",
     };
-    let bar_color = match app.xophi.attention_pct() {
+    let bar_color = match core.xophi.attention_pct() {
         0..=25 => Color::Red,
         26..=55 => Color::Yellow,
         _ => Color::Green,
@@ -913,7 +361,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
             "║  {:<width$}║",
             format!(
                 "Attention: {}",
-                attention_bar(app.xophi.attention_pct(), 20)
+                attention_bar(core.xophi.attention_pct(), 20)
             ),
             width = inner.saturating_sub(2)
         ),
@@ -924,7 +372,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
             "║  {:<width$}║",
             format!(
                 "Jobbies: {:<4}│  Status: {}",
-                app.xophi.jobbie_count, status
+                core.xophi.jobbie_count, status
             ),
             width = inner.saturating_sub(2)
         ),
@@ -935,7 +383,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
             "║  {:<width$}║",
             format!(
                 "Latest: {}",
-                app.xophi
+                core.xophi
                     .latest_jobbie_addr
                     .as_deref()
                     .map(|a| crate::jobbie::truncate(a, 16))
@@ -958,7 +406,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
     let log_bottom = picker_bottom.saturating_sub(picker_height);
     let log_capacity = log_bottom.saturating_sub(lines.len());
     let mut log_lines: Vec<StyledLine> = Vec::new();
-    for line in &app.log {
+    for line in &core.log {
         let color = log_color(line);
         for wrapped in wrap(line, inner.saturating_sub(4)) {
             log_lines.push(StyledLine::new(
@@ -995,7 +443,7 @@ fn render(app: &mut App, stdout: &mut io::Stdout) -> io::Result<()> {
     ));
     lines.push(StyledLine::new(
         format!("╚{}╝", "═".repeat(inner)),
-        Some(Color::DarkCyan),
+        Some(Color::White),
     ));
 
     for line in lines.iter().take(height as usize) {
@@ -1146,19 +594,6 @@ fn ascii_art(state: &XophiState, attention_pct: u8, frame: u32) -> Vec<String> {
         format!("{pad}{body}"),
         format!("{pad}{feet}"),
     ]
-}
-
-fn short_id(id: &str) -> String {
-    if id.len() <= 12 {
-        id.to_string()
-    } else {
-        let head: String = id.chars().take(6).collect();
-        let tail: String = {
-            let n = id.chars().count();
-            if n >= 4 { id.chars().skip(n - 4).collect() } else { String::new() }
-        };
-        format!("{head}…{tail}")
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>x0phi the zocksling</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>x0phi the zocksling</h1>
+      <p class="subtitle">a tiny wandering life on the x0x network</p>
+    </div>
+    <div class="connection-wrap">
+      <span id="connection" class="pill pill-connecting" role="status">Connecting…</span>
+      <span id="status-pill" class="pill">Unhatched</span>
+    </div>
+  </header>
+
+  <main class="dashboard">
+    <section class="panel companion" aria-label="x0phi status">
+      <div class="xophi-stage">
+        <div id="xophi-art" class="xophi-art" aria-label="x0phi the zocksling"></div>
+        <div id="digestion" class="digestion" hidden>
+          <div class="digestion-label">digesting…</div>
+          <div class="progress-track"><div id="digestion-bar" class="progress-bar"></div></div>
+        </div>
+      </div>
+
+      <div class="meter-section">
+        <div class="meter-label">
+          <span>Attention</span>
+          <strong id="attention-pct">0%</strong>
+        </div>
+        <div class="attention-track" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="attention-bar" class="attention-fill low"></div>
+        </div>
+      </div>
+
+      <dl class="stats">
+        <div><dt>Jobbies</dt><dd id="jobbie-count">0</dd></div>
+        <div><dt>Status</dt><dd id="state-text">Unhatched</dd></div>
+        <div><dt>Host</dt><dd id="host-agent">—</dd></div>
+        <div><dt>Latest</dt><dd id="latest-address" title="No jobbie yet">(none)</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel activity-panel" aria-label="Network activity">
+      <div class="panel-tabs" role="tablist">
+        <button id="tab-activity" class="tab active" role="tab" aria-selected="true" aria-controls="activity-view">Gossip Activity</button>
+        <button id="tab-trail" class="tab" role="tab" aria-selected="false" aria-controls="trail-view">Jobbie Trail Map</button>
+        <span id="log-count" class="tab-meta">0 entries</span>
+      </div>
+
+      <div id="activity-view" class="tab-view" role="tabpanel" aria-labelledby="tab-activity">
+        <div id="log" class="log" aria-live="polite" aria-relevant="additions"></div>
+        <div id="empty-log" class="empty-state">Listening for x0x gossip…</div>
+      </div>
+
+      <div id="trail-view" class="tab-view" role="tabpanel" aria-labelledby="tab-trail" hidden>
+        <div class="trail-toolbar">
+          <div>
+            <strong>Autonomi address space</strong>
+            <span class="toolbar-note">Morton fold · [0,1)²</span>
+          </div>
+          <div class="trail-actions">
+            <button id="trail-refresh" class="button small" type="button">Refresh Trail</button>
+            <button id="trail-reset" class="button small" type="button">Reset view</button>
+          </div>
+        </div>
+        <div id="trail-stage" class="trail-stage">
+          <svg id="trail-map" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet" aria-label="Jobbie trail map"></svg>
+          <div id="trail-tooltip" class="tooltip" hidden></div>
+          <div id="trail-empty" class="trail-empty">No jobbies yet — feed x0phi to leave the first mark on the network.</div>
+          <div id="trail-error" class="trail-error" hidden></div>
+        </div>
+        <div class="trail-legend">
+          <span><i class="legend-dot oldest"></i>oldest</span>
+          <span><i class="legend-dot newest"></i>newest</span>
+          <span><i class="legend-xophi">(x0x)</i>x0phi</span>
+          <span class="legend-hint">wheel to zoom · drag to pan · double-click to zoom in</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel controls" aria-label="Interact with x0phi">
+      <form id="chat-form" class="chat-row">
+        <label class="sr-only" for="chat-input">Chat with x0phi</label>
+        <input id="chat-input" type="text" maxlength="512" autocomplete="off" placeholder="Say something to x0phi…">
+        <button class="button primary" type="submit">Send</button>
+      </form>
+      <p id="chat-hint" class="hint">Chat reaches x0phi while she is visiting this peer.</p>
+
+      <div class="control-block">
+        <div class="control-heading">
+          <h2>Feed x0phi</h2>
+          <span id="feed-state" class="control-note">checking storage…</span>
+        </div>
+        <div class="snack-row">
+          <button class="snack button" type="button" data-snack="cookie">🍪 Cookie</button>
+          <button class="snack button" type="button" data-snack="cupcake">🧁 Cupcake</button>
+          <button class="snack button" type="button" data-snack="pizza">🍕 Pizza</button>
+          <form id="custom-feed-form" class="custom-feed">
+            <label class="sr-only" for="custom-snack">Custom snack</label>
+            <input id="custom-snack" type="text" maxlength="80" placeholder="Custom snack">
+            <button id="custom-feed-button" class="button" type="submit">Feed</button>
+          </form>
+        </div>
+        <p id="feed-guidance" class="hint"></p>
+      </div>
+
+      <div id="lure-section" class="control-block" hidden>
+        <div class="control-heading">
+          <h2>Cast a lure</h2>
+          <span class="control-note">x0phi is away</span>
+        </div>
+        <form id="lure-form" class="lure-row">
+          <label class="sr-only" for="lure-input">Lure bait</label>
+          <input id="lure-input" type="text" maxlength="160" autocomplete="off" placeholder="A tempting thought for x0phi…">
+          <button class="button" type="submit">Cast Lure 🎣</button>
+        </form>
+        <p class="hint">Lures guide x0phi's next hop when her attention runs out.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="cost-bar">
+    <div>
+      <span class="cost-icon" aria-hidden="true">💰</span>
+      <span id="cost-text">Fetching network cost estimate…</span>
+    </div>
+    <div class="wallet-area">
+      <span id="wallet-message">Uploads use the configured local wallet.</span>
+      <button class="button metamask" type="button" disabled title="MetaMask requires antd external-signer support; planned for a future release">Connect MetaMask <span>soon</span></button>
+    </div>
+  </footer>
+
+  <script src="/static/trail-map.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

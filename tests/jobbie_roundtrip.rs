@@ -116,10 +116,12 @@ async fn jobbie_roundtrip_and_trail() {
         .await
         .expect("walk trail");
     assert_eq!(trail.len(), 2);
-    assert_eq!(trail[0].snack, "cosmic custard");
-    assert_eq!(trail[1].snack, "quantum spaghetti");
-    assert_eq!(trail[0].previous_jobbie.as_deref(), Some(first_addr.as_str()));
-    assert_eq!(trail[1].previous_jobbie, None);
+    assert_eq!(trail[0].0, second_addr);
+    assert_eq!(trail[0].1.snack, "cosmic custard");
+    assert_eq!(trail[1].0, first_addr);
+    assert_eq!(trail[1].1.snack, "quantum spaghetti");
+    assert_eq!(trail[0].1.previous_jobbie.as_deref(), Some(first_addr.as_str()));
+    assert_eq!(trail[1].1.previous_jobbie, None);
 
     devnet.shutdown().await.expect("shutdown devnet");
     println!("trail verified: {second_addr} -> {first_addr}");

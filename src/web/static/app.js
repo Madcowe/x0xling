@@ -1,0 +1,487 @@
+/* global window, document, fetch, WebSocket, requestAnimationFrame, setTimeout, clearTimeout */
+(function () {
+  "use strict";
+
+  const MAX_LOG_ENTRIES = 200;
+  const state = {
+    socket: null,
+    reconnectDelay: 250,
+    reconnectTimer: null,
+    connected: false,
+    snapshot: null,
+    logSignature: "",
+    trailMap: null,
+    trailAddress: null,
+    trailLoaded: false,
+    trailLoading: false,
+    cost: null,
+    feedPending: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const elements = {
+    connection: $("connection"),
+    statusPill: $("status-pill"),
+    xophiArt: $("xophi-art"),
+    attentionPct: $("attention-pct"),
+    attentionBar: $("attention-bar"),
+    attentionTrack: document.querySelector(".attention-track"),
+    jobbieCount: $("jobbie-count"),
+    stateText: $("state-text"),
+    hostAgent: $("host-agent"),
+    latestAddress: $("latest-address"),
+    digestion: $("digestion"),
+    digestionBar: $("digestion-bar"),
+    log: $("log"),
+    emptyLog: $("empty-log"),
+    logCount: $("log-count"),
+    chatForm: $("chat-form"),
+    chatInput: $("chat-input"),
+    chatHint: $("chat-hint"),
+    feedButtons: [...document.querySelectorAll("[data-snack]")],
+    customFeedForm: $("custom-feed-form"),
+    customSnack: $("custom-snack"),
+    customFeedButton: $("custom-feed-button"),
+    feedState: $("feed-state"),
+    feedGuidance: $("feed-guidance"),
+    lureSection: $("lure-section"),
+    lureForm: $("lure-form"),
+    lureInput: $("lure-input"),
+    costText: $("cost-text"),
+    walletMessage: $("wallet-message"),
+    activityTab: $("tab-activity"),
+    trailTab: $("tab-trail"),
+    activityView: $("activity-view"),
+    trailView: $("trail-view"),
+    trailRefresh: $("trail-refresh"),
+    trailReset: $("trail-reset"),
+  };
+
+  function stateLabel(name) {
+    return ({
+      visiting: "Visiting YOU!",
+      digesting: "Digesting…",
+      sleeping: "Asleep (no peers)",
+      hopping: "Hopping!",
+      unhatched: "Observing",
+      hatching: "Hatching…",
+    })[name] || "Unhatched";
+  }
+
+  function shortId(id) {
+    if (!id) return "—";
+    if (id.length <= 16) return id;
+    return `${id.slice(0, 8)}…${id.slice(-6)}`;
+  }
+
+  function setConnection(status) {
+    state.connected = status === "connected";
+    elements.connection.className = `pill pill-${status}`;
+    elements.connection.textContent = status === "connected"
+      ? "Live"
+      : status === "connecting" ? "Connecting…" : "Reconnecting…";
+  }
+
+  function xophiFrame(snapshot, frame) {
+    const attention = snapshot?.attention_pct || 0;
+    const name = snapshot?.state || "unhatched";
+    if (name === "visiting") {
+      if (attention > 50) {
+        return {
+          className: "visiting",
+          face: "( x 0 x )",
+          body: "/| _ _ |\\",
+          feet: frame % 20 >= 10 ? "\\|   |/" : " |/   \\|",
+        };
+      }
+      if (attention > 25) {
+        return {
+          className: "visiting-bored",
+          face: Math.floor(frame / 20) % 2 ? "( x _ x )" : "( x 0 x )",
+          body: "/| _ _ |\\",
+          feet: " |/   \\|",
+        };
+      }
+      return {
+        className: "visiting-bored",
+        face: Math.floor(frame / 30) % 2 ? "( -   - )" : "( - _ - )",
+        body: "/| _ _ |\\",
+        feet: " |/   \\|",
+      };
+    }
+    if (name === "digesting") {
+      const frames = [
+        ["( x _ x )", "/| ~~~ |\\"],
+        ["( x o x )", "/| === |\\"],
+        ["( x _ x )", "/| *** |\\"],
+        ["( x ~ x )", "/| === |\\"],
+      ];
+      const [face, body] = frames[Math.floor(frame / 6) % frames.length];
+      return { className: "digesting", face, body, feet: " |/   \\|" };
+    }
+    if (name === "sleeping") {
+      const z = ["z", "zZ", "zZz"][Math.floor(frame / 40) % 3];
+      return { className: "sleeping", face: `( - _ - ) ${z}`, body: "/| _ _ |\\", feet: " |/   \\|" };
+    }
+    if (name === "hopping") {
+      return { className: "hopping", face: "( > 0 < )", body: "/| _ _ |\\", feet: " |/   \\|" };
+    }
+    return {
+      className: "unhatched",
+      face: Math.floor(frame / 20) % 2 ? "( ? . ? )" : "( ? _ ? )",
+      body: "/| _ _ |\\",
+      feet: " |/   \\|",
+    };
+  }
+
+  function renderXophi(snapshot, frame) {
+    const art = xophiFrame(snapshot, frame);
+    const key = `${art.className}|${art.face}|${art.body}|${art.feet}`;
+    if (elements.xophiArt.dataset.key === key) return;
+    elements.xophiArt.dataset.key = key;
+    elements.xophiArt.className = `xophi-art ${art.className}`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 260 120");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `x0phi: ${stateLabel(snapshot?.state)}`);
+    [
+      ["face", 60, 35, art.face],
+      ["body", 76, 75, art.body],
+      ["feet", 92, 105, art.feet],
+    ].forEach(([className, y, x, text]) => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      node.setAttribute("x", String(x));
+      node.setAttribute("y", String(y));
+      node.setAttribute("class", className);
+      node.setAttribute("text-anchor", "middle");
+      node.textContent = text;
+      svg.appendChild(node);
+    });
+    elements.xophiArt.replaceChildren(svg);
+  }
+
+  function renderAttention(pct) {
+    const value = Math.max(0, Math.min(100, Number(pct) || 0));
+    elements.attentionPct.textContent = `${value}%`;
+    elements.attentionBar.style.width = `${value}%`;
+    elements.attentionBar.className = `attention-fill ${value > 55 ? "high" : value > 25 ? "medium" : "low"}`;
+    elements.attentionTrack.setAttribute("aria-valuenow", String(value));
+  }
+
+  function logSignature(entries) {
+    return entries.map((entry) => `${entry.category}\u0000${entry.text}`).join("\u0001");
+  }
+
+  function renderLog(entries) {
+    const signature = logSignature(entries);
+    if (signature === state.logSignature) return;
+    state.logSignature = signature;
+    const fragment = document.createDocumentFragment();
+    entries.slice(-MAX_LOG_ENTRIES).forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = `log-entry log-${entry.category || "info"}`;
+      row.textContent = entry.text;
+      fragment.appendChild(row);
+    });
+    elements.log.replaceChildren(fragment);
+    elements.emptyLog.hidden = entries.length > 0;
+    elements.logCount.textContent = `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
+    elements.log.scrollTop = elements.log.scrollHeight;
+  }
+
+  function renderStatus(snapshot) {
+    const label = stateLabel(snapshot.state);
+    elements.statusPill.textContent = label;
+    elements.stateText.textContent = label;
+    elements.jobbieCount.textContent = String(snapshot.jobbie_count ?? 0);
+    elements.hostAgent.textContent = snapshot.host_agent ? shortId(snapshot.host_agent) : "—";
+    elements.hostAgent.title = snapshot.host_agent || "";
+    if (snapshot.latest_jobbie_addr) {
+      elements.latestAddress.textContent = shortId(snapshot.latest_jobbie_addr);
+      elements.latestAddress.title = snapshot.latest_jobbie_addr;
+    } else {
+      elements.latestAddress.textContent = "(none)";
+      elements.latestAddress.title = "No jobbie yet";
+    }
+
+    if (snapshot.digestion_progress !== null && snapshot.digestion_progress !== undefined) {
+      elements.digestion.hidden = false;
+      elements.digestionBar.style.width = `${Math.round(snapshot.digestion_progress * 100)}%`;
+    } else {
+      elements.digestion.hidden = true;
+      elements.digestionBar.style.width = "0";
+    }
+
+    const hosting = Boolean(snapshot.hosting);
+    elements.lureSection.hidden = hosting;
+    elements.chatInput.disabled = !hosting;
+    elements.chatInput.placeholder = hosting
+      ? "Say something to x0phi…"
+      : "x0phi is away — cast a lure to tempt her back";
+    elements.chatHint.textContent = hosting
+      ? "Chat reaches x0phi while she is visiting this peer."
+      : "x0phi is visiting another peer; the lure panel is available below.";
+    updateFeedAvailability(snapshot);
+  }
+
+  function updateFeedAvailability(snapshot) {
+    const canFeed = Boolean(snapshot.has_store) && Boolean(snapshot.has_wallet) && !state.feedPending;
+    elements.feedButtons.forEach((button) => { button.disabled = !canFeed; });
+    elements.customFeedButton.disabled = !canFeed;
+    elements.customSnack.disabled = !canFeed;
+
+    elements.feedGuidance.className = "hint";
+    if (!snapshot.has_store) {
+      elements.feedState.textContent = "storage unavailable";
+      elements.feedGuidance.textContent = "Install the ant CLI and configure Autonomi to feed x0phi.";
+      elements.feedGuidance.classList.add("warn");
+    } else if (!snapshot.has_wallet) {
+      elements.feedState.textContent = "wallet needed";
+      elements.feedGuidance.textContent = "To feed x0phi, either set SECRET_KEY in your environment, or MetaMask integration is coming soon.";
+      elements.feedGuidance.classList.add("warn");
+    } else {
+      elements.feedState.textContent = state.feedPending ? "feeding…" : "ready";
+      elements.feedGuidance.textContent = "Each snack is digested into a permanent jobbie on Autonomi.";
+    }
+  }
+
+  function renderSnapshot(snapshot) {
+    state.snapshot = snapshot;
+    renderAttention(snapshot.attention_pct);
+    renderLog(Array.isArray(snapshot.log) ? snapshot.log : []);
+    renderStatus(snapshot);
+    const latest = snapshot.latest_jobbie_addr || null;
+    if (latest !== state.trailAddress) {
+      state.trailAddress = latest;
+      state.trailLoaded = false;
+      if (latest && !elements.trailView.hidden) {
+        loadTrail(false);
+      } else if (!latest && state.trailMap) {
+        state.trailMap.setData({ jobbies: [], xophi: { agent_id: "", coords: snapshot.xophi_coords }, error: null });
+      }
+    }
+    if (snapshot.xophi_coords && state.trailMap && !state.trailLoaded) {
+      state.trailMap.data.xophi = { agent_id: "", coords: snapshot.xophi_coords };
+      state.trailMap.render();
+    }
+  }
+
+  function sendCommand(command) {
+    if (!state.socket || state.socket.readyState !== WebSocket.OPEN) return false;
+    state.socket.send(JSON.stringify(command));
+    return true;
+  }
+
+  function handleMessage(event) {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch (_) {
+      return;
+    }
+    if (message.type === "snapshot" && message.snapshot) {
+      renderSnapshot(message.snapshot);
+    } else if (message.type === "error") {
+      appendLocalError(message.message || "command failed");
+      if (state.feedPending) {
+        state.feedPending = false;
+        if (state.snapshot) updateFeedAvailability(state.snapshot);
+      }
+    } else if (message.type === "command_result" && message.result) {
+      handleCommandResult(message.result);
+    }
+  }
+
+  function handleCommandResult(result) {
+    if (result.type === "feed") {
+      state.feedPending = false;
+      if (state.snapshot) updateFeedAvailability(state.snapshot);
+      fetchCost();
+    }
+  }
+
+  function appendLocalError(text) {
+    const row = document.createElement("div");
+    row.className = "log-entry log-warn";
+    row.textContent = `! ${text}`;
+    elements.log.appendChild(row);
+    elements.emptyLog.hidden = true;
+    elements.log.scrollTop = elements.log.scrollHeight;
+  }
+
+  function connect() {
+    clearTimeout(state.reconnectTimer);
+    setConnection("connecting");
+    const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+    const socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+    state.socket = socket;
+
+    socket.addEventListener("open", () => {
+      state.reconnectDelay = 250;
+      setConnection("connected");
+    });
+    socket.addEventListener("message", handleMessage);
+    socket.addEventListener("close", () => {
+      if (state.socket !== socket) return;
+      state.connected = false;
+      setConnection("offline");
+      const delay = state.reconnectDelay;
+      state.reconnectDelay = Math.min(5000, Math.round(state.reconnectDelay * 1.8));
+      state.reconnectTimer = setTimeout(connect, delay);
+    });
+    socket.addEventListener("error", () => {
+      // close handler owns reconnect; avoid duplicate sockets.
+    });
+  }
+
+  async function fetchCost() {
+    try {
+      const response = await fetch("/api/cost", { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      state.cost = await response.json();
+      renderCost();
+    } catch (error) {
+      elements.costText.textContent = `Cost estimate unavailable: ${error.message}`;
+      elements.costText.className = "cost-error";
+    }
+  }
+
+  function renderCost() {
+    const cost = state.cost;
+    if (!cost || cost.available === false) {
+      elements.costText.textContent = cost?.reason || "Cost estimate unavailable.";
+      elements.costText.className = "cost-error";
+      return;
+    }
+    const ant = cost.estimated_ant || cost.total_cost || cost.storage_cost || "?";
+    const gas = cost.estimated_gas || cost.gas_cost || "network fee";
+    elements.costText.textContent = `Est. cost: ${ant} ANT + ${gas} gas`;
+    elements.costText.title = cost.note || "";
+    elements.costText.className = "cost-ready";
+  }
+
+  async function loadTrail(manual) {
+    if (state.trailLoading) return;
+    state.trailLoading = true;
+    elements.trailRefresh.disabled = true;
+    try {
+      const params = state.trailAddress ? `?address=${encodeURIComponent(state.trailAddress)}` : "";
+      const response = await fetch(`/api/trail${params}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (state.snapshot?.xophi_coords) {
+        data.xophi = data.xophi || {};
+        data.xophi.coords = state.snapshot.xophi_coords;
+      }
+      state.trailLoaded = true;
+      state.trailMap.setData(data);
+    } catch (error) {
+      state.trailMap.setData({
+        jobbies: [],
+        xophi: { agent_id: "", coords: state.snapshot?.xophi_coords || null },
+        error: `Trail unavailable: ${error.message}`,
+      });
+    } finally {
+      state.trailLoading = false;
+      elements.trailRefresh.disabled = false;
+    }
+  }
+
+  function selectTab(name) {
+    const trail = name === "trail";
+    elements.activityTab.classList.toggle("active", !trail);
+    elements.trailTab.classList.toggle("active", trail);
+    elements.activityTab.setAttribute("aria-selected", String(!trail));
+    elements.trailTab.setAttribute("aria-selected", String(trail));
+    elements.activityView.hidden = trail;
+    elements.trailView.hidden = !trail;
+    if (trail) {
+      if (!state.trailMap) {
+        state.trailMap = new window.TrailMap({
+          svg: $("trail-map"),
+          stage: $("trail-stage"),
+          tooltip: $("trail-tooltip"),
+          empty: $("trail-empty"),
+          error: $("trail-error"),
+        });
+      }
+      state.trailMap.reset();
+      if (!state.trailLoaded) loadTrail(false);
+    } else {
+      elements.log.scrollTop = elements.log.scrollHeight;
+    }
+  }
+
+  function submitFeed(snack) {
+    const value = String(snack || "").trim();
+    if (!value || state.feedPending) return;
+    if (!sendCommand({ type: "feed", snack: value })) {
+      appendLocalError("not connected — cannot feed right now");
+      return;
+    }
+    state.feedPending = true;
+    if (state.snapshot) updateFeedAvailability(state.snapshot);
+    elements.customSnack.value = "";
+  }
+
+  function bind() {
+    elements.chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = elements.chatInput.value.trim();
+      if (!text) return;
+      if (!sendCommand({ type: "chat", text })) {
+        appendLocalError("not connected — message not sent");
+        return;
+      }
+      elements.chatInput.value = "";
+    });
+
+    elements.feedButtons.forEach((button) => {
+      button.addEventListener("click", () => submitFeed(button.dataset.snack));
+    });
+    elements.customFeedForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitFeed(elements.customSnack.value);
+    });
+    elements.lureForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const bait = elements.lureInput.value.trim();
+      if (!bait) return;
+      if (!sendCommand({ type: "lure", bait })) {
+        appendLocalError("not connected — lure not cast");
+        return;
+      }
+      elements.lureInput.value = "";
+    });
+
+    elements.activityTab.addEventListener("click", () => selectTab("activity"));
+    elements.trailTab.addEventListener("click", () => selectTab("trail"));
+    elements.trailRefresh.addEventListener("click", () => {
+      state.trailLoaded = false;
+      loadTrail(true);
+    });
+    elements.trailReset.addEventListener("click", () => state.trailMap?.reset());
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !state.connected) connect();
+    });
+  }
+
+  let animationFrame = 0;
+  let lastPaint = 0;
+  function animate(now) {
+    if (now - lastPaint >= 50) {
+      lastPaint = now;
+      animationFrame = (animationFrame + 1) % 1000000;
+      if (state.snapshot) renderXophi(state.snapshot, animationFrame);
+    }
+    requestAnimationFrame(animate);
+  }
+
+  bind();
+  renderXophi({ state: "unhatched", attention_pct: 0 }, 0);
+  selectTab("activity");
+  connect();
+  fetchCost();
+  requestAnimationFrame(animate);
+})();
