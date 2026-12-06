@@ -402,10 +402,17 @@ impl AppCore {
     }
 
     pub fn save_state(&self) {
-        let state = SavedState {
+        let mut state = SavedState {
             latest_jobbie_addr: self.xophi.latest_jobbie_addr.clone(),
             jobbie_count: self.xophi.jobbie_count,
         };
+        // Don't regress the persisted head if another process wrote a newer one.
+        if let Some(existing) = SavedState::load() {
+            if existing.jobbie_count > state.jobbie_count {
+                state.latest_jobbie_addr = existing.latest_jobbie_addr;
+                state.jobbie_count = existing.jobbie_count;
+            }
+        }
         let _ = state.save();
     }
 
@@ -417,6 +424,15 @@ impl AppCore {
             MessageKind::Heartbeat { .. } => {
                 self.tracker.observe(&message);
                 self.last_heartbeat_seen = Some(now_ms());
+                // Catch up if we missed a JobbieBorn.
+                if !self.hosting && self.tracker.jobbie_count > self.xophi.jobbie_count {
+                    if let Some(addr) = self.tracker.latest_jobbie_addr.clone() {
+                        self.xophi.latest_jobbie_addr = Some(addr);
+                        self.xophi.jobbie_count = self.tracker.jobbie_count;
+                        self.save_state();
+                        self.notify_change();
+                    }
+                }
             }
             MessageKind::Lure { bait_text } => {
                 if self.hosting {
@@ -434,6 +450,14 @@ impl AppCore {
             }
             MessageKind::Arrival { host_agent } => {
                 if host_agent == &self.own_agent_id && !self.hosting {
+                    // Adopt the departing host's trail head so we continue the
+                    // same chain rather than forking from our stale boot head.
+                    if let Some(addr) = self.tracker.latest_jobbie_addr.clone() {
+                        if self.tracker.jobbie_count >= self.xophi.jobbie_count {
+                            self.xophi.latest_jobbie_addr = Some(addr);
+                            self.xophi.jobbie_count = self.tracker.jobbie_count;
+                        }
+                    }
                     let greeting = self.xophi.hatch(self.own_agent_id.clone());
                     self.hosting = true;
                     self.say(format!("x0phi: {greeting}"));
@@ -453,6 +477,23 @@ impl AppCore {
                     self.xophi.state = XophiState::Unhatched;
                     self.say("~ another peer claimed x0phi.");
                 }
+            }
+            MessageKind::JobbieBorn {
+                autonomi_addr,
+                snack: _,
+                tale_preview: _,
+            } => {
+                if !self.hosting {
+                    self.xophi.latest_jobbie_addr = Some(autonomi_addr.clone());
+                    self.xophi.jobbie_count = self.xophi.jobbie_count.saturating_add(1);
+                    self.save_state();
+                    self.notify_change();
+                }
+                self.say(format!(
+                    "~ new jobbie from {}: {}",
+                    short_id(&message.from_agent),
+                    &autonomi_addr[..autonomi_addr.len().min(12)],
+                ));
             }
             MessageKind::Chat { text } => {
                 if self.hosting {
