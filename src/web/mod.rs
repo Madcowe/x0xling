@@ -91,7 +91,11 @@ pub async fn run(config: WebConfig) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot bind http://{addr}: {e}"))?;
-    eprintln!("x0phi dashboard: http://{addr}");
+    let url = format!("http://{addr}");
+    eprintln!("x0phi dashboard: {url}");
+    if let Err(e) = open::that_detached(&url) {
+        eprintln!("note: could not open browser automatically: {e}");
+    }
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(core))
         .await

@@ -14,7 +14,7 @@ path = "src/lib.rs"
 
 [features]
 default = ["web"]
-web = ["dep:axum", "dep:rust-embed", "dep:tower-http", "dep:ant-fold"]
+web = ["dep:axum", "dep:rust-embed", "dep:tower-http", "dep:ant-fold", "dep:open"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -37,6 +37,7 @@ axum = { version = "0.8", features = ["ws"], optional = true }
 rust-embed = { version = "8", optional = true }
 tower-http = { version = "0.6", features = ["cors"], optional = true }
 ant-fold = { path = "../ant-nav/ant-fold", optional = true }
+open = { version = "5", optional = true }
 xor_name = "5"
 
 [dev-dependencies]
