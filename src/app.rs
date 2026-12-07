@@ -14,7 +14,7 @@ use tokio::sync::{Mutex, broadcast};
 use tokio::time::interval;
 
 #[cfg(feature = "web")]
-use ant_fold::fold_normalised;
+use ant_fold::{fold, fold_normalised};
 #[cfg(feature = "web")]
 use xor_name::XorName;
 
@@ -77,6 +77,7 @@ pub struct StateSnapshot {
     pub has_wallet: bool,
     pub xophi_coords: Option<[f64; 2]>,
     pub latest_jobbie_coords: Option<[f64; 2]>,
+    pub xophi_hex_coords: Option<[String; 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -128,6 +129,25 @@ fn fold_identity_to_2d(id: &str) -> Option<[f64; 2]> {
     }
     let coords = fold_normalised(&XorName::from_content(id.as_bytes()), 2).ok()?;
     Some([*coords.first()?, *coords.get(1)?])
+}
+
+/// Fold any 64-hex-char identifier into two 32-char hex strings of the raw u128 coords.
+#[cfg(feature = "web")]
+pub fn fold_hex_to_2d_hex(hex: &str) -> Option<[String; 2]> {
+    if hex.len() != 64 { return None; }
+    let mut bytes = [0u8; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    let coords = fold(&XorName(bytes), 2).ok()?;
+    Some([format!("{:032x}", coords.first()?), format!("{:032x}", coords.get(1)?)])
+}
+
+#[cfg(feature = "web")]
+fn fold_identity_to_2d_hex(id: &str) -> Option<[String; 2]> {
+    if let Some(coords) = fold_hex_to_2d_hex(id) { return Some(coords); }
+    let coords = fold(&XorName::from_content(id.as_bytes()), 2).ok()?;
+    Some([format!("{:032x}", coords.first()?), format!("{:032x}", coords.get(1)?)])
 }
 
 fn categorize_log(line: &str) -> &'static str {
@@ -831,6 +851,10 @@ impl AppCore {
         let xophi_coords = host_agent.as_deref().and_then(fold_identity_to_2d);
         #[cfg(not(feature = "web"))]
         let xophi_coords = None;
+        #[cfg(feature = "web")]
+        let xophi_hex_coords = host_agent.as_deref().and_then(fold_identity_to_2d_hex);
+        #[cfg(not(feature = "web"))]
+        let xophi_hex_coords = None;
         StateSnapshot {
             state: self.state_name().to_string(),
             attention_pct: self.xophi.attention_pct(),
@@ -844,6 +868,7 @@ impl AppCore {
             has_wallet: self.store.is_some() && self.wallet_available,
             xophi_coords,
             latest_jobbie_coords,
+            xophi_hex_coords,
         }
     }
 }

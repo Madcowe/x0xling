@@ -29,9 +29,14 @@
     })[ch]);
   }
 
+  // Strip trailing hex zeros; the lower bits are unknowable from float-precision input.
+  function hexStrip(hex) {
+    return hex.replace(/0+$/, '') || '0';
+  }
+
   function coordsToAddress(x, y) {
-    var xBig = BigInt(Math.floor(clamp(x, 0, 0.9999999999) * (2 ** 128)));
-    var yBig = BigInt(Math.floor(clamp(y, 0, 0.9999999999) * (2 ** 128)));
+    var xBig = BigInt(Math.floor(clamp(x, 0, 0.9999999999) * (2 ** 53))) << 75n;
+    var yBig = BigInt(Math.floor(clamp(y, 0, 0.9999999999) * (2 ** 53))) << 75n;
     var result = 0n;
     for (var i = 0; i < 128; i++) {
       result |= ((xBig >> BigInt(127 - i)) & 1n) << BigInt(255 - i * 2);
@@ -232,14 +237,14 @@
     this.cancelHide();
     const rect = circle.getBoundingClientRect();
     const stageRect = this.stage.getBoundingClientRect();
-    const coords = jobbie.coords || [0, 0];
+    const hc = jobbie.hex_coords || [];
     this.tooltip.innerHTML = `
       <h3>Jobbie #${escapeHtml(jobbie.number)} · ${escapeHtml(jobbie.snack)}</h3>
       <p class="tooltip-address" data-copy-address="${escapeHtml(jobbie.address)}"
-         title="Click to copy">${escapeHtml(shortAddress(jobbie.address))}</p>
-      <p class="tooltip-meta">x: ${Number(coords[0]).toFixed(4)}, y: ${Number(coords[1]).toFixed(4)}</p>
+         title="Click to copy">addr: ${escapeHtml(jobbie.address)}</p>
+      <p class="tooltip-meta">x: ${escapeHtml(hexStrip(hc[0] || '0'))}, y: ${escapeHtml(hexStrip(hc[1] || '0'))}</p>
       <p class="tooltip-meta">${escapeHtml(jobbie.timestamp || "unknown time")}</p>
-      <p class="tooltip-meta">feeder: ${escapeHtml(shortAddress(jobbie.feeder))}</p>
+      <p class="tooltip-meta">feeder: ${escapeHtml(jobbie.feeder)}</p>
       <p class="tooltip-tale">${escapeHtml(jobbie.tale_preview || "")}</p>`;
     this.tooltip.hidden = false;
     const width = this.tooltip.offsetWidth || 300;
@@ -274,8 +279,11 @@
       this.coords.hidden = true;
       return;
     }
-    const addr = coordsToAddress(dataX, dataY);
-    this.coords.textContent = `x: ${dataX.toFixed(4)}, y: ${dataY.toFixed(4)}  ·  ${addr.slice(0, 8)}…${addr.slice(-4)}`;
+    const xBig = BigInt(Math.floor(clamp(dataX, 0, 0.9999999999) * (2 ** 53))) << 75n;
+    const yBig = BigInt(Math.floor(clamp(dataY, 0, 0.9999999999) * (2 ** 53))) << 75n;
+    const xHex = hexStrip(xBig.toString(16).padStart(32, '0'));
+    const yHex = hexStrip(yBig.toString(16).padStart(32, '0'));
+    this.coords.textContent = `x: ${xHex}  y: ${yHex}`;
     this.coords.hidden = false;
   };
 
@@ -287,12 +295,12 @@
     this.cancelHide();
     const rect = element.getBoundingClientRect();
     const stageRect = this.stage.getBoundingClientRect();
-    const coords = xophiData.coords || [0, 0];
+    const hc = xophiData.hex_coords || [];
     this.tooltip.innerHTML = `
       <h3>x0phi</h3>
       <p class="tooltip-address" data-copy-address="${escapeHtml(xophiData.agent_id)}"
-         title="Click to copy">Currently at: ${escapeHtml(shortAddress(xophiData.agent_id))}</p>
-      <p class="tooltip-meta">x: ${Number(coords[0]).toFixed(4)}, y: ${Number(coords[1]).toFixed(4)}</p>`;
+         title="Click to copy">addr: ${escapeHtml(xophiData.agent_id)}</p>
+      <p class="tooltip-meta">x: ${escapeHtml(hexStrip(hc[0] || '0'))}, y: ${escapeHtml(hexStrip(hc[1] || '0'))}</p>`;
     this.tooltip.hidden = false;
     const width = this.tooltip.offsetWidth || 260;
     const height = this.tooltip.offsetHeight || 100;

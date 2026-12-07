@@ -55,7 +55,7 @@ use tokio::sync::Mutex;
 use tokio::time::{MissedTickBehavior, interval};
 use tower_http::cors::{Any, CorsLayer};
 
-use crate::app::{AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d};
+use crate::app::{AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d, fold_hex_to_2d_hex};
 use crate::jobbie::{self, Jobbie};
 use crate::net::autonomi::CliAutStore;
 
@@ -196,12 +196,14 @@ struct TrailQuery {
 struct TrailXophi {
     agent_id: String,
     coords: Option<[f64; 2]>,
+    hex_coords: Option<[String; 2]>,
 }
 
 #[derive(Serialize)]
 struct TrailJobbie {
     address: String,
     coords: Option<[f64; 2]>,
+    hex_coords: Option<[String; 2]>,
     number: u32,
     snack: String,
     tale_preview: String,
@@ -219,9 +221,11 @@ struct TrailResponse {
 
 fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
     let coords = fold_hex_to_2d(&address);
+    let hex_coords = fold_hex_to_2d_hex(&address);
     TrailJobbie {
         address,
         coords,
+        hex_coords,
         number: jobbie.jobbie_number,
         snack: jobbie.snack,
         tale_preview: jobbie.digestion_tale.chars().take(100).collect(),
@@ -251,6 +255,7 @@ async fn api_trail(
             TrailXophi {
                 agent_id: host_agent_id,
                 coords: snapshot.xophi_coords,
+                hex_coords: snapshot.xophi_hex_coords,
             },
         )
     };
@@ -501,6 +506,10 @@ mod tests {
         assert_eq!(item.tale_preview.chars().count(), 100);
         assert_eq!(item.previous_address, Some("ab".repeat(32)));
         assert!(item.coords.is_some());
+        assert!(item.hex_coords.is_some());
+        let hc = item.hex_coords.unwrap();
+        assert_eq!(hc[0].len(), 32);
+        assert_eq!(hc[1].len(), 32);
     }
 
     #[test]
