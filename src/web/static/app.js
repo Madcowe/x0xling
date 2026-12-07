@@ -401,6 +401,7 @@
           svg: $("trail-map"),
           stage: $("trail-stage"),
           tooltip: $("trail-tooltip"),
+          coords: $("trail-coords"),
           empty: $("trail-empty"),
           error: $("trail-error"),
         });

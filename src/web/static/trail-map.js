@@ -29,10 +29,22 @@
     })[ch]);
   }
 
+  function coordsToAddress(x, y) {
+    var xBig = BigInt(Math.floor(clamp(x, 0, 0.9999999999) * (2 ** 128)));
+    var yBig = BigInt(Math.floor(clamp(y, 0, 0.9999999999) * (2 ** 128)));
+    var result = 0n;
+    for (var i = 0; i < 128; i++) {
+      result |= ((xBig >> BigInt(127 - i)) & 1n) << BigInt(255 - i * 2);
+      result |= ((yBig >> BigInt(127 - i)) & 1n) << BigInt(254 - i * 2);
+    }
+    return result.toString(16).padStart(64, '0');
+  }
+
   function TrailMap(options) {
     this.svg = options.svg;
     this.stage = options.stage;
     this.tooltip = options.tooltip;
+    this.coords = options.coords || null;
     this.empty = options.empty;
     this.error = options.error;
     this.center = { x: 0.5, y: 0.5 };
@@ -68,6 +80,8 @@
       }
     });
     window.addEventListener("resize", () => this.applyViewBox());
+    this.svg.addEventListener("mousemove", (event) => this.onMouseMove(event));
+    this.svg.addEventListener("mouseleave", () => this.onMouseLeave());
   };
 
   TrailMap.prototype.applyViewBox = function () {
@@ -105,9 +119,8 @@
 
   TrailMap.prototype.clampCenter = function () {
     const half = 0.5 / this.zoom;
-    const margin = half * 0.85;
-    this.center.x = clamp(this.center.x, 0.5 - margin, 0.5 + margin);
-    this.center.y = clamp(this.center.y, 0.5 - margin, 0.5 + margin);
+    this.center.x = clamp(this.center.x, half, 1 - half);
+    this.center.y = clamp(this.center.y, half, 1 - half);
   };
 
   TrailMap.prototype.onWheel = function (event) {
@@ -252,6 +265,46 @@
     }
   };
 
+  TrailMap.prototype.onMouseMove = function (event) {
+    if (!this.coords) return;
+    const world = this.screenToWorld(event.clientX, event.clientY);
+    const dataX = world.x;
+    const dataY = 1 - world.y;
+    if (dataX < 0 || dataX > 1 || dataY < 0 || dataY > 1) {
+      this.coords.hidden = true;
+      return;
+    }
+    const addr = coordsToAddress(dataX, dataY);
+    this.coords.textContent = `x: ${dataX.toFixed(4)}, y: ${dataY.toFixed(4)}  ·  ${addr.slice(0, 8)}…${addr.slice(-4)}`;
+    this.coords.hidden = false;
+  };
+
+  TrailMap.prototype.onMouseLeave = function () {
+    if (this.coords) this.coords.hidden = true;
+  };
+
+  TrailMap.prototype.showXophiTooltip = function (xophiData, element) {
+    this.cancelHide();
+    const rect = element.getBoundingClientRect();
+    const stageRect = this.stage.getBoundingClientRect();
+    const coords = xophiData.coords || [0, 0];
+    this.tooltip.innerHTML = `
+      <h3>x0phi</h3>
+      <p class="tooltip-address" data-copy-address="${escapeHtml(xophiData.agent_id)}"
+         title="Click to copy">Currently at: ${escapeHtml(shortAddress(xophiData.agent_id))}</p>
+      <p class="tooltip-meta">x: ${Number(coords[0]).toFixed(4)}, y: ${Number(coords[1]).toFixed(4)}</p>`;
+    this.tooltip.hidden = false;
+    const width = this.tooltip.offsetWidth || 260;
+    const height = this.tooltip.offsetHeight || 100;
+    let left = rect.left - stageRect.left + rect.width / 2 + 14;
+    let top = rect.top - stageRect.top - height / 2;
+    if (left + width > stageRect.width - 8) left = rect.left - stageRect.left - width - 14;
+    left = clamp(left, 8, Math.max(8, stageRect.width - width - 8));
+    top = clamp(top, 8, Math.max(8, stageRect.height - height - 8));
+    this.tooltip.style.left = `${left}px`;
+    this.tooltip.style.top = `${top}px`;
+  };
+
   TrailMap.prototype.render = function (oldAddresses) {
     this.applyViewBox();
     while (this.svg.firstChild) this.svg.removeChild(this.svg.firstChild);
@@ -339,8 +392,8 @@
         label.textContent = `#${jobbie.number}`;
         group.appendChild(label);
       }
-      group.addEventListener("mouseenter", () => this.showTooltip(jobbie, circle));
-      group.addEventListener("mouseleave", () => this.scheduleHide());
+      group.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showTooltip(jobbie, circle); });
+      group.addEventListener("mouseleave", () => { this.scheduleHide(); });
       points.appendChild(group);
     });
     this.svg.appendChild(points);
@@ -373,6 +426,8 @@
       });
       tag.textContent = "x0phi";
       marker.appendChild(tag);
+      marker.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showXophiTooltip(this.data.xophi, marker); });
+      marker.addEventListener("mouseleave", () => { this.scheduleHide(); });
       this.svg.appendChild(marker);
     }
 

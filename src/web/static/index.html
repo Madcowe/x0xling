@@ -56,6 +56,15 @@
       <div id="activity-view" class="tab-view" role="tabpanel" aria-labelledby="tab-activity">
         <div id="log" class="log" aria-live="polite" aria-relevant="additions"></div>
         <div id="empty-log" class="empty-state">Listening for x0x gossip…</div>
+        <div class="chat-bar">
+          <form id="chat-form" class="chat-row">
+            <label class="sr-only" for="chat-input">Chat with x0phi</label>
+            <input id="chat-input" type="text" maxlength="512" autocomplete="off"
+                   placeholder="Say something to x0phi…">
+            <button class="button primary" type="submit">Send</button>
+          </form>
+          <p id="chat-hint" class="hint">Chat reaches x0phi while she is visiting this peer.</p>
+        </div>
       </div>
 
       <div id="trail-view" class="tab-view" role="tabpanel" aria-labelledby="tab-trail" hidden>
@@ -72,6 +81,7 @@
         <div id="trail-stage" class="trail-stage">
           <svg id="trail-map" viewBox="0 0 1 1" preserveAspectRatio="xMidYMid meet" aria-label="Jobbie trail map"></svg>
           <div id="trail-tooltip" class="tooltip" hidden></div>
+          <div id="trail-coords" class="trail-coords" hidden></div>
           <div id="trail-empty" class="trail-empty">No jobbies yet — feed x0phi to leave the first mark on the network.</div>
           <div id="trail-error" class="trail-error" hidden></div>
         </div>
@@ -84,13 +94,7 @@
       </div>
     </section>
 
-    <section class="panel controls" aria-label="Interact with x0phi">
-      <form id="chat-form" class="chat-row">
-        <label class="sr-only" for="chat-input">Chat with x0phi</label>
-        <input id="chat-input" type="text" maxlength="512" autocomplete="off" placeholder="Say something to x0phi…">
-        <button class="button primary" type="submit">Send</button>
-      </form>
-      <p id="chat-hint" class="hint">Chat reaches x0phi while she is visiting this peer.</p>
+    <section class="panel actions" aria-label="Feed and lure">
 
       <div class="control-block">
         <div class="control-heading">

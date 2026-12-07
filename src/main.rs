@@ -33,9 +33,9 @@ struct Cli {
 enum Commands {
     /// Start interactive mode (default when no subcommand)
     Interactive,
-    /// Start the local web dashboard
+    /// Start the local GUI dashboard
     #[cfg(feature = "web")]
-    Web {
+    Gui {
         /// Local TCP port for the dashboard
         #[arg(long, default_value_t = 8420)]
         port: u16,
@@ -135,7 +135,7 @@ async fn main() {
     let command = cli.command.unwrap_or(Commands::Interactive);
     let interactive_mode = matches!(command, Commands::Interactive);
     #[cfg(feature = "web")]
-    let interactive_mode = interactive_mode || matches!(command, Commands::Web { .. });
+    let interactive_mode = interactive_mode || matches!(command, Commands::Gui { .. });
 
     let mut warn_no_wallet = false;
     if interactive_mode
@@ -157,7 +157,7 @@ async fn main() {
             .await
         }
         #[cfg(feature = "web")]
-        Commands::Web { port } => {
+        Commands::Gui { port } => {
             x0xling::web::run(x0xling::web::WebConfig {
                 interactive: InteractiveConfig {
                     client,

@@ -54,7 +54,6 @@ pub struct AppCore {
     pub pending_jobbies: Vec<(String, String, String)>,
     pub quit: bool,
     notify: broadcast::Sender<()>,
-    xophi_coords: Option<[f64; 2]>,
     wallet_available: bool,
 }
 
@@ -211,10 +210,6 @@ impl AppCore {
         }
 
         let (notify, _) = broadcast::channel(64);
-        #[cfg(feature = "web")]
-        let xophi_coords = fold_identity_to_2d(&own_agent_id);
-        #[cfg(not(feature = "web"))]
-        let xophi_coords = None;
 
         let mut core = Self {
             client,
@@ -230,7 +225,6 @@ impl AppCore {
             pending_jobbies: Vec::new(),
             quit: false,
             notify,
-            xophi_coords,
             wallet_available: !warn_no_wallet,
         };
         for line in boot_lines {
@@ -833,6 +827,10 @@ impl AppCore {
             .and_then(fold_hex_to_2d);
         #[cfg(not(feature = "web"))]
         let latest_jobbie_coords = None;
+        #[cfg(feature = "web")]
+        let xophi_coords = host_agent.as_deref().and_then(fold_identity_to_2d);
+        #[cfg(not(feature = "web"))]
+        let xophi_coords = None;
         StateSnapshot {
             state: self.state_name().to_string(),
             attention_pct: self.xophi.attention_pct(),
@@ -844,7 +842,7 @@ impl AppCore {
             digestion_progress,
             has_store: self.store.is_some(),
             has_wallet: self.store.is_some() && self.wallet_available,
-            xophi_coords: self.xophi_coords,
+            xophi_coords,
             latest_jobbie_coords,
         }
     }

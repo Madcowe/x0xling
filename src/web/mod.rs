@@ -237,12 +237,16 @@ async fn api_trail(
             .address
             .filter(|a| !a.trim().is_empty())
             .or_else(|| guard.xophi.latest_jobbie_addr.clone());
+        let snapshot = guard.state_snapshot();
+        let host_agent_id = snapshot
+            .host_agent
+            .unwrap_or_else(|| guard.own_agent_id.clone());
         (
             guard.store.clone(),
             address,
             TrailXophi {
-                agent_id: guard.own_agent_id.clone(),
-                coords: guard.state_snapshot().xophi_coords,
+                agent_id: host_agent_id,
+                coords: snapshot.xophi_coords,
             },
         )
     };
