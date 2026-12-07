@@ -4,7 +4,7 @@
 
   const NS = "http://www.w3.org/2000/svg";
   const MIN_ZOOM = 1;
-  const MAX_ZOOM = 10000;
+  const MAX_ZOOM = 1e9;
 
   function svgEl(name, attrs) {
     const el = document.createElementNS(NS, name);
@@ -315,28 +315,31 @@
     const stroke = 1.4 * unit;
     const fontSize = 12 * unit;
 
-    const definitions = svgEl("defs");
-    const gridPattern = svgEl("pattern", {
-      id: "fold-grid",
-      width: 0.125,
-      height: 0.125,
-      patternUnits: "userSpaceOnUse",
-    });
-    gridPattern.appendChild(svgEl("path", {
-      d: "M 0.125 0 L 0 0 0 0.125",
-      fill: "none",
-      stroke: "#373754",
-      "stroke-width": 0.0007,
-      opacity: 0.45,
-    }));
-    definitions.appendChild(gridPattern);
-    this.svg.appendChild(definitions);
-
+    // Explicit SVG lines at fixed Morton-aligned spacing — no <pattern>, no
+    // rasterisation tile. Only lines inside the current viewport are drawn.
+    // Fixed spacing means cells grow naturally as you zoom in (standard map feel).
+    const half = 0.5 / this.zoom;
+    const vl = this.center.x - half, vr = this.center.x + half;
+    const vt = this.center.y - half, vb = this.center.y + half;
+    const spacing = 0.125; // 1/8 — matches original Morton-grid appearance
+    const gridStroke = unit * 0.7;
+    const grid = svgEl("g", { opacity: 0.45 });
+    for (let x = Math.ceil(vl / spacing) * spacing; x <= vr; x += spacing) {
+      grid.appendChild(svgEl("line", {
+        x1: x, y1: vt, x2: x, y2: vb,
+        stroke: "#373754", "stroke-width": gridStroke,
+      }));
+    }
+    for (let y = Math.ceil(vt / spacing) * spacing; y <= vb; y += spacing) {
+      grid.appendChild(svgEl("line", {
+        x1: vl, y1: y, x2: vr, y2: y,
+        stroke: "#373754", "stroke-width": gridStroke,
+      }));
+    }
+    this.svg.appendChild(grid);
     this.svg.appendChild(svgEl("rect", {
       x: 0, y: 0, width: 1, height: 1,
-      fill: "url(#fold-grid)",
-      stroke: "#373754",
-      "stroke-width": 0.001,
+      fill: "none", stroke: "#373754", "stroke-width": unit * 0.7, opacity: 0.45,
     }));
 
     const jobbies = this.data.jobbies;
@@ -370,29 +373,30 @@
       const hue = 282 + (152 - 282) * t;
       const color = `hsl(${hue} 78% ${58 + 6 * t}%)`;
       const group = svgEl("g", { class: "trail-jobbie" });
-      const circle = svgEl("circle", {
-        cx: jobbie.coords[0],
-        cy: 1 - jobbie.coords[1],
-        r: radius,
+      const [px, py] = [jobbie.coords[0], 1 - jobbie.coords[1]];
+      const poo = svgEl("path", {
+        d: "M 0.863 -0.711c 0.02 -0.088 0.013 -0.181 -0.025 -0.275 -0.038 -0.09 -0.103 -0.162 -0.182 -0.21 0.018 -0.066 0.013 -0.137 -0.018 -0.208 -0.047 -0.107 -0.148 -0.178 -0.262 -0.198 0.014 -0.032 0.018 -0.072 0.002 -0.12 -0.056 -0.167 -0.278 -0.056 -0.444 -0.278 -0.136 0.081 -0.165 0.202 -0.16 0.305 -0.134 0.023 -0.211 0.052 -0.211 0.052v 0c -0.076 0.031 -0.129 0.105 -0.129 0.191 0 0.049 0.018 0.093 0.046 0.128l -0.038 0.014 0 0c -0.129 0.048 -0.221 0.165 -0.221 0.302 0 0.058 0.017 0.113 0.046 0.16C -0.89 -0.776 -1 -0.623 -1 -0.444c 0 0.245 0.205 0.444 0.458 0.444 0.182 0 0.364 -0.039 0.53 -0.092C 0.112 -0.035 0.304 0 0.593 0 0.818 0 1 -0.182 1 -0.407c 0 -0.121 -0.053 -0.229 -0.137 -0.304z",
+        transform: `translate(${px},${py}) scale(${radius * 2})`,
         fill: color,
         stroke: "#141426",
         "stroke-width": Math.max(0.0002, 1.5 * unit),
+        "vector-effect": "non-scaling-stroke",
       });
       if (oldAddresses && !oldAddresses.has(jobbie.address)) {
         group.classList.add("new");
       }
-      group.appendChild(circle);
+      group.appendChild(poo);
       if (labelled) {
         const label = svgEl("text", {
-          x: jobbie.coords[0] + radius * 1.35,
-          y: 1 - jobbie.coords[1] - radius * .8,
+          x: jobbie.coords[0] + radius * 1.8,
+          y: 1 - jobbie.coords[1] - radius * 3.8,
           class: "trail-label",
           "font-size": fontSize,
         });
         label.textContent = `#${jobbie.number}`;
         group.appendChild(label);
       }
-      group.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showTooltip(jobbie, circle); });
+      group.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showTooltip(jobbie, poo); });
       group.addEventListener("mouseleave", () => { this.scheduleHide(); });
       points.appendChild(group);
     });
