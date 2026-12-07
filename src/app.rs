@@ -759,9 +759,10 @@ impl AppCore {
                     .store
                     .as_ref()
                     .ok_or_else(|| "the Autonomi portal is closed (ant CLI unavailable).".to_string())?;
-                let trail = jobbie::fetch_trail(store, &address)
+                let mut trail = jobbie::fetch_trail(store, &address)
                     .await
                     .map_err(|e| format!("trail error: {e}"))?;
+                trail.reverse();
                 let text = jobbie::format_trail_human(&trail);
                 let lines: Vec<String> = text.lines().map(str::to_string).collect();
                 for line in &lines {
