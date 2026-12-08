@@ -74,7 +74,6 @@ struct Preflight {
     client: X0xClient,
     agent_id: String,
     store: Option<CliAutStore>,
-    nmtb: Option<x0xling::nmtb::NmtbClient>,
 }
 
 /// Common startup checks. Any failure is fatal for non-GUI commands; the GUI
@@ -129,25 +128,14 @@ async fn preflight(cli: &Cli) -> Result<Preflight, String> {
         }
     };
 
-    let nmtb = match x0xling::nmtb::NmtbClient::connect(cli.devnet_manifest.as_deref()).await {
-        Ok(nmtb) => Some(nmtb),
-        Err(e) => {
-            if !cli.json {
-                eprintln!("warning: NMTB unavailable ({e}); trail will use local head only");
-            }
-            None
-        }
-    };
-
     Ok(Preflight {
         client,
         agent_id: agent.agent_id,
         store,
-        nmtb,
     })
 }
 
-async fn build_interactive(preflight: Preflight) -> InteractiveConfig {
+async fn build_interactive(preflight: Preflight, cli: &Cli) -> InteractiveConfig {
     let mut warn_no_wallet = false;
     if let Some(store) = &preflight.store
         && store.has_wallet().await.is_none()
@@ -159,14 +147,14 @@ async fn build_interactive(preflight: Preflight) -> InteractiveConfig {
         own_agent_id: preflight.agent_id,
         xophi: load_xophi(),
         store: preflight.store,
-        nmtb: preflight.nmtb,
+        devnet_manifest: cli.devnet_manifest.clone(),
         warn_no_wallet,
     }
 }
 
 async fn try_full_boot(cli: &Cli) -> Result<InteractiveConfig, String> {
     let preflight = preflight(cli).await?;
-    Ok(build_interactive(preflight).await)
+    Ok(build_interactive(preflight, cli).await)
 }
 
 fn exit_with_error(error: impl std::fmt::Display, json_output: bool) -> ! {
@@ -227,7 +215,7 @@ async fn main() {
 
     let result = match command {
         Commands::Tui => {
-            let config = build_interactive(preflight).await;
+            let config = build_interactive(preflight, &cli).await;
             interactive::run(config).await
         }
         #[cfg(feature = "web")]
@@ -243,10 +231,17 @@ async fn main() {
             x0xling::commands::feed(&preflight.client, &preflight.agent_id, &snack, json).await
         }
         Commands::Trail { address, discover } => {
+            let nmtb = if discover {
+                x0xling::nmtb::NmtbClient::connect(cli.devnet_manifest.as_deref())
+                    .await
+                    .ok()
+            } else {
+                None
+            };
             x0xling::commands::trail(
                 Some(&preflight.client),
                 preflight.store.as_ref(),
-                preflight.nmtb.as_ref(),
+                nmtb.as_ref(),
                 address,
                 discover,
                 json,

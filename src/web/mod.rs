@@ -330,7 +330,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
             .unwrap_or_else(|| guard.own_agent_id.clone());
         (
             guard.store.clone(),
-            guard.nmtb.clone(),
+            guard.nmtb.get().cloned(),
             address,
             TrailXophi {
                 agent_id: host_agent_id,
@@ -699,9 +699,6 @@ async fn boot_live(state: &SharedCore) -> Result<(), String> {
         },
         Err(_) => None,
     };
-    let nmtb = crate::nmtb::NmtbClient::connect(state.network.devnet_manifest.as_deref())
-        .await
-        .ok();
     let warn_no_wallet = match &store {
         Some(store) => store.has_wallet().await.is_none(),
         None => false,
@@ -713,7 +710,7 @@ async fn boot_live(state: &SharedCore) -> Result<(), String> {
             own_agent_id: agent.agent_id,
             xophi: load_xophi(),
             store,
-            nmtb,
+            devnet_manifest: state.network.devnet_manifest.clone(),
             warn_no_wallet,
         })
         .await,

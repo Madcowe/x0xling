@@ -5,12 +5,13 @@
 //! activity log; frontends own only their input widgets and rendering.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rand::SeedableRng;
 use serde::Serialize;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, OnceCell, broadcast};
 use tokio::time::interval;
 
 #[cfg(feature = "web")]
@@ -36,7 +37,7 @@ pub struct InteractiveConfig {
     pub own_agent_id: String,
     pub xophi: Xophi,
     pub store: Option<CliAutStore>,
-    pub nmtb: Option<crate::nmtb::NmtbClient>,
+    pub devnet_manifest: Option<PathBuf>,
     pub warn_no_wallet: bool,
 }
 
@@ -46,7 +47,9 @@ pub struct AppCore {
     pub own_agent_id: String,
     pub xophi: Xophi,
     pub store: Option<CliAutStore>,
-    pub nmtb: Option<crate::nmtb::NmtbClient>,
+    pub nmtb: Arc<OnceCell<crate::nmtb::NmtbClient>>,
+    pub nmtb_connecting: bool,
+    pub devnet_manifest: Option<PathBuf>,
     pub nmtb_frontier: Option<u64>,
     pub log: VecDeque<String>,
     pub message_log: MessageLog,
@@ -78,6 +81,7 @@ pub struct StateSnapshot {
     pub digestion_progress: Option<f32>,
     pub has_store: bool,
     pub has_wallet: bool,
+    pub nmtb_ready: bool,
     pub xophi_coords: Option<[f64; 2]>,
     pub latest_jobbie_coords: Option<[f64; 2]>,
     pub xophi_hex_coords: Option<[String; 2]>,
@@ -208,7 +212,7 @@ impl AppCore {
             own_agent_id,
             mut xophi,
             store,
-            nmtb,
+            devnet_manifest,
             warn_no_wallet,
         } = config;
 
@@ -254,7 +258,9 @@ impl AppCore {
             own_agent_id,
             xophi,
             store,
-            nmtb,
+            nmtb: Arc::new(OnceCell::new()),
+            nmtb_connecting: true,
+            devnet_manifest,
             nmtb_frontier: saved_frontier,
             log: VecDeque::new(),
             message_log,
@@ -325,6 +331,7 @@ impl AppCore {
             });
         }
 
+        let nmtb_app = app.clone();
         tokio::spawn(async move {
             let mut ticker = interval(Duration::from_millis(TICK_MS));
             loop {
@@ -339,7 +346,7 @@ impl AppCore {
                 if !pending.is_empty() {
                     let app = app.clone();
                     let store = guard.store.clone();
-                    let nmtb = guard.nmtb.clone();
+                    let nmtb = guard.nmtb.get().cloned();
                     tokio::spawn(async move {
                         for (snack, feeder_agent, tale) in pending {
                             let xophi = {
@@ -373,6 +380,29 @@ impl AppCore {
                 }
             }
         });
+
+        {
+            let app = nmtb_app;
+            tokio::spawn(async move {
+                let (cell, manifest) = {
+                    let guard = app.lock().await;
+                    (guard.nmtb.clone(), guard.devnet_manifest.clone())
+                };
+                let result = crate::nmtb::NmtbClient::connect(manifest.as_deref()).await;
+                let mut guard = app.lock().await;
+                guard.nmtb_connecting = false;
+                match result {
+                    Ok(nmtb) => {
+                        let _ = cell.set(nmtb);
+                        guard.say(String::from("~ trail index connected."));
+                    }
+                    Err(e) => {
+                        guard.say(format!("! trail index unavailable: {e}"));
+                    }
+                }
+                guard.notify_change();
+            });
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<()> {
@@ -783,6 +813,11 @@ impl AppCore {
                         "no wallet configured — set SECRET_KEY or use a devnet manifest.".into(),
                     );
                 }
+                if self.nmtb_connecting {
+                    return Err(
+                        "trail index is still connecting — try again in a moment.".into(),
+                    );
+                }
                 let feeder = self.own_agent_id.clone();
                 match self.handle_feed(feeder, snack.to_string()).await {
                     Some(reaction) => Ok(CommandResult::Feed { reaction }),
@@ -812,7 +847,7 @@ impl AppCore {
                     .filter(|a| !a.trim().is_empty())
                     .or_else(|| self.xophi.latest_jobbie_addr.clone());
                 if address.is_none()
-                    && let (Some(nmtb), Some(store)) = (&self.nmtb, &self.store)
+                    && let (Some(nmtb), Some(store)) = (self.nmtb.get(), &self.store)
                 {
                     address = nmtb
                         .discover_trail_heads(store, None)
@@ -918,6 +953,7 @@ impl AppCore {
             digestion_progress,
             has_store: self.store.is_some(),
             has_wallet: self.store.is_some() && self.wallet_available,
+            nmtb_ready: self.nmtb.get().is_some(),
             xophi_coords,
             latest_jobbie_coords,
             xophi_hex_coords,
