@@ -16,7 +16,7 @@
 
 * { box-sizing: border-box; }
 
-html, body { min-height: 100%; }
+html, body { height: 100%; }
 
 body {
   margin: 0;
@@ -27,6 +27,9 @@ body {
   font-family: var(--mono);
   font-size: 14px;
   line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 button, input { font: inherit; }
@@ -41,6 +44,7 @@ button:disabled { cursor: not-allowed; }
   max-width: 1500px;
   margin: 0 auto;
   padding: 1.25rem 1.5rem .9rem;
+  flex-shrink: 0;
 }
 
 h1 { margin: 0; font-size: 1.35rem; letter-spacing: .02em; }
@@ -76,6 +80,8 @@ h1::before { content: "✦ "; color: var(--accent); }
   max-width: 1500px;
   margin: 0 auto;
   padding: 0 1.5rem 1rem;
+  flex: 1;
+  min-height: 0;
 }
 
 .panel {
@@ -291,6 +297,7 @@ h1::before { content: "✦ "; color: var(--accent); }
   gap: 1rem;
   color: var(--muted);
   font-size: .72rem;
+  flex-shrink: 0;
 }
 .cost-icon { margin-right: .4rem; }
 .wallet-area { display: flex; align-items: center; justify-content: flex-end; gap: .7rem; }
@@ -304,7 +311,9 @@ h1::before { content: "✦ "; color: var(--accent); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 @media (max-width: 900px) {
-  .dashboard { grid-template-columns: 1fr; grid-template-areas: "companion" "activity" "actions"; }
+  html, body { height: auto; overflow: auto; }
+  body { display: block; }
+  .dashboard { grid-template-columns: 1fr; grid-template-areas: "companion" "activity" "actions"; flex: initial; min-height: initial; }
   .activity-panel { min-height: 500px; }
   .log { min-height: 350px; max-height: 55vh; }
   .empty-state { min-height: 200px; }

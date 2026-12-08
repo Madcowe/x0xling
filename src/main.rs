@@ -11,7 +11,7 @@ use x0xling::personality::telemetry::MachineAura;
 use x0xling::state::xophi::Xophi;
 
 #[derive(Parser)]
-#[command(name = "x0xling", about = "x0phi the wandering zocksling")]
+#[command(name = "x0xling", about = "x0phi the wandering zocksling — runs the GUI dashboard by default")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -31,8 +31,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start interactive mode (default when no subcommand)
-    Interactive,
+    /// Start the terminal UI
+    Tui,
     /// Start the local GUI dashboard
     #[cfg(feature = "web")]
     Gui {
@@ -145,8 +145,12 @@ async fn main() {
         }
     };
 
-    let command = cli.command.unwrap_or(Commands::Interactive);
-    let interactive_mode = matches!(command, Commands::Interactive);
+    #[cfg(feature = "web")]
+    let default_command = Commands::Gui { port: 8420 };
+    #[cfg(not(feature = "web"))]
+    let default_command = Commands::Tui;
+    let command = cli.command.unwrap_or(default_command);
+    let interactive_mode = matches!(command, Commands::Tui);
     #[cfg(feature = "web")]
     let interactive_mode = interactive_mode || matches!(command, Commands::Gui { .. });
 
@@ -159,7 +163,7 @@ async fn main() {
     }
 
     let result = match command {
-        Commands::Interactive => {
+        Commands::Tui => {
             interactive::run(InteractiveConfig {
                 client,
                 own_agent_id: agent.agent_id,

@@ -176,6 +176,9 @@
     const signature = logSignature(entries);
     if (signature === state.logSignature) return;
     state.logSignature = signature;
+    const log = elements.log;
+    const wasAtBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 50;
+    const prevTop = log.scrollTop;
     const fragment = document.createDocumentFragment();
     entries.slice(-MAX_LOG_ENTRIES).forEach((entry) => {
       const row = document.createElement("div");
@@ -186,7 +189,11 @@
     elements.log.replaceChildren(fragment);
     elements.emptyLog.hidden = entries.length > 0;
     elements.logCount.textContent = `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
-    elements.log.scrollTop = elements.log.scrollHeight;
+    if (wasAtBottom) {
+      log.scrollTop = log.scrollHeight;
+    } else {
+      log.scrollTop = prevTop;
+    }
   }
 
   function renderStatus(snapshot) {
