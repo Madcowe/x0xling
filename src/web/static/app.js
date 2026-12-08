@@ -511,10 +511,6 @@
       clearInterval(state.trailPollTimer);
       state.trailPollTimer = null;
     }
-    if (snapshot.xophi_coords && state.trailMap && !state.trailLoaded) {
-      state.trailMap.data.xophi = { agent_id: "", coords: snapshot.xophi_coords };
-      state.trailMap.render();
-    }
   }
 
   function sendCommand(command) {
@@ -684,6 +680,14 @@
           empty: $("trail-empty"),
           error: $("trail-error"),
         });
+        if (state.snapshot?.xophi_coords) {
+          state.trailMap.setData({
+            jobbies: [],
+            xophi: { agent_id: "", coords: state.snapshot.xophi_coords },
+            error: null,
+            checking: true,
+          });
+        }
       }
       state.trailMap.reset();
       if (!state.trailLoaded) loadTrail(false);

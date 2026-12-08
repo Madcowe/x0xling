@@ -55,7 +55,7 @@
     this.error = options.error;
     this.center = { x: 0.5, y: 0.5 };
     this.zoom = 1;
-    this.data = { jobbies: [], xophi: null, error: null };
+    this.data = { jobbies: [], xophi: null, error: null, checking: true };
     this.addresses = new Set();
     this.pointers = new Map();
     this.panStart = null;
