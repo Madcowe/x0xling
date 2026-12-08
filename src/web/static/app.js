@@ -16,6 +16,7 @@
     trailLoading: false,
     cost: null,
     feedPending: false,
+    pendingSnack: null,
     deps: null,
     setupBusy: false,
     setupMode: false,
@@ -67,6 +68,11 @@
     statusSummary: $("status-summary"),
     statusDrawer: $("status-drawer"),
     drawerDeps: $("drawer-deps"),
+    feedDialog: $("feed-confirm-dialog"),
+    feedDialogCost: $("feed-confirm-cost"),
+    feedDialogSnack: $("feed-confirm-snack"),
+    feedDialogOk: $("feed-confirm-ok"),
+    feedDialogCancel: $("feed-confirm-cancel"),
   };
 
   function stateLabel(name) {
@@ -446,13 +452,17 @@
   }
 
   function updateFeedAvailability(snapshot) {
-    const canFeed = Boolean(snapshot.has_store) && Boolean(snapshot.has_wallet) && !state.feedPending;
+    const visiting = snapshot.state === "visiting";
+    const canFeed = visiting && Boolean(snapshot.has_store) && Boolean(snapshot.has_wallet) && !state.feedPending;
     elements.feedButtons.forEach((button) => { button.disabled = !canFeed; });
     elements.customFeedButton.disabled = !canFeed;
     elements.customSnack.disabled = !canFeed;
 
     elements.feedGuidance.className = "hint";
-    if (!snapshot.has_store) {
+    if (!visiting) {
+      elements.feedState.textContent = "x0phi away";
+      elements.feedGuidance.textContent = "x0phi must be visiting this peer to receive a snack.";
+    } else if (!snapshot.has_store) {
       elements.feedState.textContent = "storage unavailable";
       elements.feedGuidance.textContent = "Install the ant CLI and configure Autonomi to feed x0phi.";
       elements.feedGuidance.classList.add("warn");
@@ -663,6 +673,26 @@
   function submitFeed(snack) {
     const value = String(snack || "").trim();
     if (!value || state.feedPending) return;
+    // Populate and show the confirmation dialog
+    const cost = state.cost;
+    if (cost?.available) {
+      const rawAnt = cost.estimated_ant || cost.total_cost || cost.storage_cost || null;
+      const rawGas = cost.estimated_gas || cost.gas_cost || null;
+      elements.feedDialogCost.textContent =
+        `Cost: ${formatAttoAnt(rawAnt)} ANT + ${formatWei(rawGas)} ETH gas`;
+    } else {
+      elements.feedDialogCost.textContent = "Cost estimate unavailable";
+    }
+    elements.feedDialogSnack.textContent = `Snack: ${value}`;
+    state.pendingSnack = value;
+    elements.feedDialog.showModal();
+  }
+
+  function confirmFeed() {
+    const value = state.pendingSnack;
+    state.pendingSnack = null;
+    elements.feedDialog.close();
+    if (!value || state.feedPending) return;
     if (!sendCommand({ type: "feed", snack: value })) {
       appendLocalError("not connected — cannot feed right now");
       return;
@@ -709,6 +739,11 @@
       loadTrail(true);
     });
     elements.trailReset.addEventListener("click", () => state.trailMap?.reset());
+    elements.feedDialogOk.addEventListener("click", confirmFeed);
+    elements.feedDialogCancel.addEventListener("click", () => {
+      state.pendingSnack = null;
+      elements.feedDialog.close();
+    });
     elements.setupContinue.addEventListener("click", goLive);
     elements.connection.addEventListener("click", () => {
       if (state.setupMode || !state.deps) return;

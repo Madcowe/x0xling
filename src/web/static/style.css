@@ -335,6 +335,13 @@ h1::before { content: "✦ "; color: var(--accent); }
 .status-drawer { position: absolute; z-index: 10; top: calc(100% + .45rem); right: 0; width: min(420px, 90vw); padding: .65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 30px rgba(0,0,0,.45); }
 .status-drawer[hidden] { display: none; }
 .status-drawer .dep-list { margin-top: 0; }
+.feed-confirm-dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--fg); font-family: var(--mono); font-size: 14px; padding: 1.4rem; width: min(420px, 90vw); box-shadow: 0 16px 48px rgba(0,0,0,.55); }
+.feed-confirm-dialog::backdrop { background: rgba(0,0,0,.55); }
+.feed-confirm-dialog h2 { margin: 0 0 .6rem; font-size: 1rem; color: var(--accent); }
+.feed-confirm-dialog p { margin: .4rem 0; color: var(--muted); font-size: .82rem; }
+.feed-confirm-cost { color: var(--warn) !important; font-size: .9rem !important; font-weight: 700; }
+.feed-confirm-snack { color: var(--fg) !important; }
+.feed-confirm-buttons { display: flex; gap: .6rem; margin-top: 1.1rem; justify-content: flex-end; }
 
 @media (max-width: 900px) {
   html, body { height: auto; overflow: auto; }
