@@ -453,6 +453,15 @@
     updateFeedAvailability(snapshot);
   }
 
+  function xophiTrailData(snapshot) {
+    if (!snapshot?.xophi_coords) return null;
+    return {
+      agent_id: snapshot.host_agent || "",
+      coords: snapshot.xophi_coords,
+      hex_coords: snapshot.xophi_hex_coords || null,
+    };
+  }
+
   function updateFeedAvailability(snapshot) {
     const visiting = snapshot.state === "visiting";
     const canFeed = visiting && Boolean(snapshot.has_store) && Boolean(snapshot.has_wallet) && !state.feedPending;
@@ -491,7 +500,7 @@
         loadTrail(false);
       } else if (!latest && state.trailMap) {
         const checking = Boolean(snapshot.nmtb_connecting);
-        state.trailMap.setData({ jobbies: [], xophi: { agent_id: "", coords: snapshot.xophi_coords }, error: null, checking });
+        state.trailMap.setData({ jobbies: [], xophi: xophiTrailData(snapshot), error: null, checking });
       }
     }
     const nmtbReady = Boolean(snapshot.nmtb_ready);
@@ -644,15 +653,14 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (state.snapshot?.xophi_coords) {
-        data.xophi = data.xophi || {};
-        data.xophi.coords = state.snapshot.xophi_coords;
+        data.xophi = Object.assign({}, xophiTrailData(state.snapshot), data.xophi);
       }
       state.trailLoaded = true;
       state.trailMap.setData(data);
     } catch (error) {
       state.trailMap.setData({
         jobbies: [],
-        xophi: { agent_id: "", coords: state.snapshot?.xophi_coords || null },
+        xophi: xophiTrailData(state.snapshot),
         error: `Trail unavailable: ${error.message}`,
         checking: false,
       });
@@ -680,10 +688,11 @@
           empty: $("trail-empty"),
           error: $("trail-error"),
         });
-        if (state.snapshot?.xophi_coords) {
+        const xophi = xophiTrailData(state.snapshot);
+        if (xophi) {
           state.trailMap.setData({
             jobbies: [],
-            xophi: { agent_id: "", coords: state.snapshot.xophi_coords },
+            xophi,
             error: null,
             checking: true,
           });
