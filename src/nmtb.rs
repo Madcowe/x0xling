@@ -35,6 +35,11 @@ pub struct NmtbClient {
 }
 
 impl NmtbClient {
+    /// Build from an already-connected client.
+    pub fn from_client(client: Arc<Client>) -> Self {
+        Self { client }
+    }
+
     /// Connect to Autonomi. With `devnet_manifest`, target the local devnet;
     /// otherwise the live network, using `SECRET_KEY` for paid writes.
     pub async fn connect(devnet_manifest: Option<&Path>) -> Result<Self, String> {
