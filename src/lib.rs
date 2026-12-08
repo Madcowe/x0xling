@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod commands;
+pub mod deps;
 pub mod interactive;
 pub mod jobbie;
 pub mod net;

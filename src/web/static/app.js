@@ -16,6 +16,10 @@
     trailLoading: false,
     cost: null,
     feedPending: false,
+    deps: null,
+    setupBusy: false,
+    setupMode: false,
+    setupError: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -55,6 +59,14 @@
     trailView: $("trail-view"),
     trailRefresh: $("trail-refresh"),
     trailReset: $("trail-reset"),
+    setupOverlay: $("setup-overlay"),
+    setupTitle: $("setup-title"),
+    setupDeps: $("setup-deps"),
+    setupError: $("setup-error"),
+    setupContinue: $("setup-continue"),
+    statusSummary: $("status-summary"),
+    statusDrawer: $("status-drawer"),
+    drawerDeps: $("drawer-deps"),
   };
 
   function stateLabel(name) {
@@ -80,6 +92,207 @@
     elements.connection.textContent = status === "connected"
       ? "Live"
       : status === "connecting" ? "Connecting…" : "Reconnecting…";
+    renderStatusSummary();
+  }
+
+  function depRow(name, check, options = {}) {
+    const row = document.createElement("div");
+    row.className = "dep-row";
+
+    const dot = document.createElement("span");
+    const busy = Boolean(options.busy);
+    dot.className = `dep-dot ${busy ? "spin" : check?.ok ? "ok" : options.warn ? "warn" : "bad"}`;
+    row.appendChild(dot);
+
+    const main = document.createElement("div");
+    main.className = "dep-main";
+    const label = document.createElement("span");
+    label.className = "dep-name";
+    label.textContent = name;
+    const detail = document.createElement("span");
+    detail.className = "dep-detail";
+    const detailText = (options.busy && options.busyLabel)
+      || (check?.ok ? (check.version || "ready") : check?.error || "not found");
+    detail.textContent = detailText + (options.optional && !check?.ok ? " (optional)" : "");
+    main.append(label, detail);
+    row.appendChild(main);
+
+    if (options.action) {
+      const button = document.createElement("button");
+      button.className = "button small dep-action";
+      button.textContent = options.busy ? options.busyLabel : options.actionLabel;
+      button.disabled = Boolean(options.disabled || state.setupBusy);
+      button.addEventListener("click", options.action);
+      row.appendChild(button);
+    } else if (options.link) {
+      const link = document.createElement("a");
+      link.className = "button small dep-action";
+      link.href = options.link;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      link.textContent = "guide";
+      row.appendChild(link);
+    }
+    return row;
+  }
+
+  function renderStatusSummary() {
+    if (!elements.statusSummary || !elements.statusDrawer) return;
+    if (state.setupMode || !state.deps) {
+      elements.statusSummary.hidden = true;
+      return;
+    }
+    const deps = state.deps;
+    const parts = [];
+    parts.push(deps.x0xd?.ok ? `x0x ${deps.x0xd.version || ""}`.trim() : "x0xd not ready");
+    parts.push(deps.ant?.ok ? (deps.ant.version || "ant ready") : "ant missing");
+    parts.push(deps.wallet?.ok ? "wallet ready" : "wallet not configured");
+    elements.statusSummary.textContent = parts.join(" · ");
+    elements.statusSummary.hidden = false;
+    const degraded = !deps.x0xd?.ok || !deps.ant?.ok || !deps.wallet?.ok;
+    elements.connection.classList.toggle("pill-degraded", degraded);
+  }
+
+  function renderStatusDrawer() {
+    if (!elements.drawerDeps) return;
+    elements.drawerDeps.replaceChildren();
+    if (!state.deps) return;
+    const deps = state.deps;
+    elements.drawerDeps.append(
+      depRow("x0x network", deps.x0x_cli),
+      depRow("x0x daemon", deps.x0xd, { warn: true }),
+      depRow("Autonomi storage", deps.ant, { warn: true, optional: true }),
+      depRow("Wallet", deps.wallet, {
+        warn: true,
+        link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
+      }),
+    );
+  }
+
+  function renderSetup() {
+    if (!elements.setupOverlay) return;
+    const deps = state.deps;
+    if (!state.setupMode) {
+      elements.setupOverlay.hidden = true;
+      return;
+    }
+    elements.setupOverlay.hidden = false;
+    elements.setupTitle.textContent = deps?.x0xd?.ok
+      ? "Ready when you are"
+      : "x0phi needs a few things";
+    elements.setupDeps.replaceChildren();
+    elements.setupError.hidden = !state.setupError;
+    elements.setupError.textContent = state.setupError || "";
+    if (!deps) {
+      elements.setupDeps.textContent = "Checking dependencies…";
+      elements.setupContinue.disabled = true;
+      return;
+    }
+
+    const busy = state.setupBusy;
+    elements.setupDeps.append(
+      depRow("x0x network", deps.x0x_cli, {
+        actionLabel: deps.x0x_cli?.ok ? "Reinstall" : "Install",
+        action: installX0x,
+        disabled: !deps.can_install,
+        busy: busy === "x0x",
+        busyLabel: "installing…",
+      }),
+      depRow("x0x daemon", deps.x0xd, {
+        actionLabel: "Start",
+        action: startX0xd,
+        disabled: !deps.x0x_cli?.ok,
+        busy: busy === "start",
+        busyLabel: "starting…",
+        warn: !deps.x0xd?.ok && !deps.x0xd?.installed,
+      }),
+      depRow("Autonomi storage", deps.ant, {
+        actionLabel: "Install",
+        action: installAnt,
+        disabled: !deps.can_install,
+        busy: busy === "ant",
+        busyLabel: "installing…",
+        optional: true,
+        warn: true,
+      }),
+      depRow("Wallet", deps.wallet, {
+        optional: true,
+        warn: true,
+        link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
+      }),
+    );
+    elements.setupContinue.disabled = !deps.x0xd?.ok || Boolean(busy);
+    elements.setupContinue.textContent = busy === "live" ? "Starting…" : "Continue";
+  }
+
+  function renderDeps(deps) {
+    state.deps = deps;
+    renderSetup();
+    renderStatusDrawer();
+    renderStatusSummary();
+  }
+
+  async function fetchDeps() {
+    const response = await fetch("/api/deps", { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+
+  async function runDepAction(kind, path) {
+    if (state.setupBusy) return;
+    state.setupBusy = kind;
+    state.setupError = "";
+    renderDeps(state.deps || {});
+    try {
+      const response = await fetch(path, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      renderDeps(await fetchDeps());
+    } catch (error) {
+      state.setupError = error.message;
+    } finally {
+      state.setupBusy = null;
+      renderDeps(state.deps || {});
+    }
+  }
+
+  function installX0x() {
+    return runDepAction("x0x", "/api/deps/install-x0x");
+  }
+
+  function installAnt() {
+    return runDepAction("ant", "/api/deps/install-ant");
+  }
+
+  function startX0xd() {
+    return runDepAction("start", "/api/deps/start-x0xd");
+  }
+
+  async function goLive() {
+    if (state.setupBusy) return;
+    state.setupBusy = "live";
+    state.setupError = "";
+    renderDeps(state.deps || {});
+    try {
+      const response = await fetch("/api/deps/go-live", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      renderDeps(await fetchDeps());
+      state.setupMode = false;
+      elements.setupOverlay.hidden = true;
+      renderStatusSummary();
+      connect();
+      fetchCost();
+    } catch (error) {
+      state.setupError = error.message;
+    } finally {
+      state.setupBusy = null;
+      renderDeps(state.deps || {});
+    }
   }
 
   function xophiFrame(snapshot, frame) {
@@ -286,7 +499,16 @@
     } catch (_) {
       return;
     }
-    if (message.type === "snapshot" && message.snapshot) {
+    if (message.type === "phase") {
+      if (message.phase === "live") {
+        state.setupMode = false;
+        renderDeps(state.deps || {});
+        connect();
+      } else {
+        state.setupMode = true;
+        renderSetup();
+      }
+    } else if (message.type === "snapshot" && message.snapshot) {
       renderSnapshot(message.snapshot);
     } else if (message.type === "error") {
       appendLocalError(message.message || "command failed");
@@ -317,6 +539,7 @@
   }
 
   function connect() {
+    if (state.setupMode) return;
     clearTimeout(state.reconnectTimer);
     setConnection("connecting");
     const protocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -469,9 +692,23 @@
       loadTrail(true);
     });
     elements.trailReset.addEventListener("click", () => state.trailMap?.reset());
+    elements.setupContinue.addEventListener("click", goLive);
+    elements.connection.addEventListener("click", () => {
+      if (state.setupMode || !state.deps) return;
+      elements.statusDrawer.hidden = !elements.statusDrawer.hidden;
+    });
+    document.addEventListener("click", (event) => {
+      if (
+        !elements.statusDrawer.hidden
+        && !elements.statusDrawer.contains(event.target)
+        && !elements.connection.contains(event.target)
+      ) {
+        elements.statusDrawer.hidden = true;
+      }
+    });
 
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && !state.connected) connect();
+      if (!document.hidden && !state.connected && !state.setupMode) connect();
     });
   }
 
@@ -489,7 +726,29 @@
   bind();
   renderXophi({ state: "unhatched", attention_pct: 0 }, 0);
   selectTab("activity");
-  connect();
-  fetchCost();
+
+  (async function boot() {
+    try {
+      const deps = await fetchDeps();
+      state.deps = deps;
+      state.setupMode = !deps.x0xd?.ok;
+      renderDeps(deps);
+      if (deps.x0xd?.ok) {
+        await fetch("/api/deps/go-live", { method: "POST" });
+        const live = await fetchDeps();
+        state.setupMode = !live.x0xd?.ok || !live.live;
+        renderDeps(live);
+        if (!state.setupMode) {
+          connect();
+          fetchCost();
+        }
+      }
+    } catch (error) {
+      state.setupMode = true;
+      state.setupError = `Cannot reach x0phi setup: ${error.message}`;
+      renderSetup();
+    }
+  })();
+
   requestAnimationFrame(animate);
 })();

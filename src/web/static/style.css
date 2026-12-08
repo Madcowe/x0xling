@@ -68,6 +68,7 @@ h1::before { content: "✦ "; color: var(--accent); }
 .pill-connected { color: var(--success); border-color: rgba(0, 230, 118, .3); }
 .pill-connecting { color: var(--warn); border-color: rgba(255, 215, 64, .3); }
 .pill-offline { color: var(--error); border-color: rgba(255, 82, 82, .3); }
+.pill-degraded { color: var(--warn); border-color: rgba(255, 215, 64, .45); }
 #status-pill { color: var(--accent); border-color: rgba(196, 113, 237, .4); }
 
 .dashboard {
@@ -309,6 +310,30 @@ h1::before { content: "✦ "; color: var(--accent); }
 #feed-guidance.error { color: var(--error); }
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.setup-overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: var(--bg); }
+.setup-overlay[hidden] { display: none; }
+.setup-card { width: min(560px, 100%); padding: 1.4rem; }
+.setup-card h2 { margin: 0 0 .35rem; color: var(--accent); font-size: 1.05rem; }
+.setup-card > .button { margin-top: 1rem; width: 100%; }
+.setup-error { color: var(--error); }
+.dep-list { display: flex; flex-direction: column; gap: .55rem; margin-top: 1rem; }
+.dep-row { display: flex; align-items: center; gap: .65rem; padding: .65rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-raised); }
+.dep-dot { flex: 0 0 auto; width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); }
+.dep-dot.ok { background: var(--success); }
+.dep-dot.bad { background: var(--error); }
+.dep-dot.warn { background: var(--warn); }
+.dep-dot.spin { background: var(--warn); animation: depPulse .7s ease-in-out infinite alternate; }
+@keyframes depPulse { from { opacity: .35; } to { opacity: 1; } }
+.dep-main { min-width: 0; flex: 1; }
+.dep-name { display: block; font-size: .82rem; }
+.dep-detail { display: block; color: var(--muted); font-size: .7rem; overflow-wrap: anywhere; }
+.dep-action { flex: 0 0 auto; }
+.connection-wrap { position: relative; }
+#connection { cursor: pointer; }
+.status-summary { color: var(--muted); font-size: .7rem; }
+.status-drawer { position: absolute; z-index: 10; top: calc(100% + .45rem); right: 0; width: min(420px, 90vw); padding: .65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+.status-drawer[hidden] { display: none; }
+.status-drawer .dep-list { margin-top: 0; }
 
 @media (max-width: 900px) {
   html, body { height: auto; overflow: auto; }

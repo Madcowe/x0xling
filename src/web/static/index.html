@@ -6,7 +6,16 @@
   <title>x0phi the zocksling</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+  <div id="setup-overlay" class="setup-overlay" hidden>
+    <section class="setup-card panel" aria-label="Dependency setup">
+      <h2 id="setup-title">x0phi needs a few things</h2>
+      <p class="hint">Get the local pieces ready, then continue to the dashboard.</p>
+      <div id="setup-deps" class="dep-list"></div>
+      <p id="setup-error" class="hint setup-error" hidden></p>
+      <button id="setup-continue" class="button primary" disabled>Continue</button>
+    </section>
+  </div>
+
   <header class="topbar">
     <div>
       <h1>x0phi the zocksling</h1>
@@ -15,9 +24,12 @@
     <div class="connection-wrap">
       <span id="connection" class="pill pill-connecting" role="status">Connecting…</span>
       <span id="status-pill" class="pill">Unhatched</span>
+      <span id="status-summary" class="status-summary" hidden></span>
+      <div id="status-drawer" class="status-drawer" hidden>
+        <div id="drawer-deps" class="dep-list"></div>
+      </div>
     </div>
   </header>
-
   <main class="dashboard">
     <section class="panel companion" aria-label="x0phi status">
       <div class="xophi-stage">

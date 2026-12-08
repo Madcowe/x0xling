@@ -302,15 +302,7 @@ fn is_hex_address(s: &str) -> bool {
 }
 
 fn which_ant() -> Option<PathBuf> {
-    let exe_name = format!("ant{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(&exe_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    crate::deps::which_binary("ant")
 }
 
 /// Use the manifest's local test wallet only when the user supplied no key.

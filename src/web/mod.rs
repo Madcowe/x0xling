@@ -51,32 +51,56 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio::time::{MissedTickBehavior, interval};
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::app::{
     AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d, fold_hex_to_2d_hex,
 };
+use crate::deps::{self, DepsStatus};
 use crate::jobbie::{self, Jobbie};
-use crate::net::autonomi::CliAutStore;
+use crate::net::autonomi::{CliAutStore, NetworkConfig};
+use crate::net::x0x::X0xClient;
+use crate::persist::SavedState;
+use crate::personality::corpus::CORPUS;
+use crate::personality::engine::PersonalityEngine;
+use crate::personality::telemetry::MachineAura;
+use crate::state::xophi::Xophi;
 
-pub type SharedCore = Arc<Mutex<AppCore>>;
+pub type LiveCore = Arc<Mutex<AppCore>>;
+pub type SharedCore = Arc<AppState>;
+
+/// Shared web state. `core` is `None` while the app is in setup mode.
+pub struct AppState {
+    pub core: Mutex<Option<LiveCore>>,
+    pub deps: Mutex<DepsStatus>,
+    pub x0x_name: Option<String>,
+    pub network: NetworkConfig,
+    pub notify: broadcast::Sender<()>,
+    pub http: reqwest::Client,
+    pub booting: Mutex<()>,
+}
 
 pub struct WebConfig {
     pub interactive: InteractiveConfig,
     pub port: u16,
+    pub x0x_name: Option<String>,
+    pub network: NetworkConfig,
 }
 
-pub async fn run(config: WebConfig) -> Result<(), String> {
-    let core = Arc::new(Mutex::new(AppCore::boot(config.interactive).await));
-    AppCore::spawn_producers(core.clone()).await;
+pub struct WebSetupConfig {
+    pub port: u16,
+    pub x0x_name: Option<String>,
+    pub devnet_manifest: Option<PathBuf>,
+}
 
+fn router(state: SharedCore) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
         .allow_headers(Any);
-    let app = Router::new()
+    Router::new()
         .route("/", get(assets::index))
         .route("/static/{*path}", get(assets::static_asset))
         .route("/ws", get(ws_handler))
@@ -86,10 +110,54 @@ pub async fn run(config: WebConfig) -> Result<(), String> {
         .route("/api/lure", post(api_lure))
         .route("/api/trail", get(api_trail))
         .route("/api/cost", get(api_cost))
+        .route("/api/deps", get(api_deps))
+        .route("/api/deps/install-x0x", post(api_install_x0x))
+        .route("/api/deps/install-ant", post(api_install_ant))
+        .route("/api/deps/start-x0xd", post(api_start_x0xd))
+        .route("/api/deps/go-live", post(api_go_live))
         .layer(cors)
-        .with_state(core.clone());
+        .with_state(state)
+}
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], config.port));
+pub async fn run(config: WebConfig) -> Result<(), String> {
+    let core = Arc::new(Mutex::new(AppCore::boot(config.interactive).await));
+    AppCore::spawn_producers(core.clone()).await;
+    let deps = deps::check_all(config.x0x_name.as_deref(), &config.network).await;
+    let (notify, _) = broadcast::channel(64);
+    let state = Arc::new(AppState {
+        core: Mutex::new(Some(core)),
+        deps: Mutex::new(deps),
+        x0x_name: config.x0x_name,
+        network: config.network,
+        notify,
+        http: reqwest::Client::new(),
+        booting: Mutex::new(()),
+    });
+    serve(state, config.port).await
+}
+
+/// Boot the web server without `AppCore`; the frontend drives setup.
+pub async fn run_setup(config: WebSetupConfig) -> Result<(), String> {
+    let network = NetworkConfig {
+        devnet_manifest: config.devnet_manifest,
+    };
+    let deps = deps::check_all(config.x0x_name.as_deref(), &network).await;
+    let (notify, _) = broadcast::channel(64);
+    let state = Arc::new(AppState {
+        core: Mutex::new(None),
+        deps: Mutex::new(deps),
+        x0x_name: config.x0x_name,
+        network,
+        notify,
+        http: reqwest::Client::new(),
+        booting: Mutex::new(()),
+    });
+    serve(state, config.port).await
+}
+
+async fn serve(state: SharedCore, port: u16) -> Result<(), String> {
+    let app = router(state.clone());
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot bind http://{addr}: {e}"))?;
@@ -99,19 +167,28 @@ pub async fn run(config: WebConfig) -> Result<(), String> {
         eprintln!("note: could not open browser automatically: {e}");
     }
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(core))
+        .with_graceful_shutdown(shutdown_signal(state))
         .await
         .map_err(|e| format!("web server failed: {e}"))
 }
 
-async fn shutdown_signal(core: SharedCore) {
+async fn shutdown_signal(state: SharedCore) {
     let _ = tokio::signal::ctrl_c().await;
-    core.lock().await.quit = true;
+    if let Some(core) = state.core.lock().await.as_ref() {
+        core.lock().await.quit = true;
+    }
 }
 
-async fn api_state(State(core): State<SharedCore>) -> Json<Value> {
+async fn current_core(state: &SharedCore) -> Option<LiveCore> {
+    state.core.lock().await.as_ref().cloned()
+}
+
+async fn api_state(State(state): State<SharedCore>) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
     let snapshot = core.lock().await.state_snapshot();
-    Json(serde_json::to_value(snapshot).unwrap_or_else(|_| json!({})))
+    Json(serde_json::to_value(snapshot).unwrap_or_else(|_| json!({}))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -137,7 +214,10 @@ fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
         .into_response()
 }
 
-async fn api_chat(State(core): State<SharedCore>, Json(request): Json<ChatRequest>) -> Response {
+async fn api_chat(State(state): State<SharedCore>, Json(request): Json<ChatRequest>) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
     let mut core = core.lock().await;
     match core.execute(AppCommand::Chat { text: request.text }).await {
         Ok(CommandResult::Chat { reply }) => Json(json!({ "reply": reply })).into_response(),
@@ -149,7 +229,10 @@ async fn api_chat(State(core): State<SharedCore>, Json(request): Json<ChatReques
     }
 }
 
-async fn api_feed(State(core): State<SharedCore>, Json(request): Json<FeedRequest>) -> Response {
+async fn api_feed(State(state): State<SharedCore>, Json(request): Json<FeedRequest>) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
     let reaction = {
         let mut guard = core.lock().await;
         match guard
@@ -168,11 +251,14 @@ async fn api_feed(State(core): State<SharedCore>, Json(request): Json<FeedReques
             Err(e) => return error_response(StatusCode::CONFLICT, e),
         }
     };
-    let cost = cost_estimate(&core).await;
+    let cost = cost_estimate(&state).await;
     Json(json!({ "reaction": reaction, "cost_estimate": cost })).into_response()
 }
 
-async fn api_lure(State(core): State<SharedCore>, Json(request): Json<LureRequest>) -> Response {
+async fn api_lure(State(state): State<SharedCore>, Json(request): Json<LureRequest>) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
     let mut core = core.lock().await;
     match core.execute(AppCommand::Lure { bait: request.bait }).await {
         Ok(CommandResult::Lure { .. }) => Json(json!({ "ok": true })).into_response(),
@@ -235,9 +321,12 @@ fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
 }
 
 async fn api_trail(
-    State(core): State<SharedCore>,
+    State(state): State<SharedCore>,
     Query(query): Query<TrailQuery>,
-) -> Json<TrailResponse> {
+) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
     let (store, nmtb, mut address, xophi) = {
         let guard = core.lock().await;
         let address = query
@@ -276,14 +365,16 @@ async fn api_trail(
             jobbies: Vec::new(),
             xophi,
             error: Some("no jobbie address known yet".into()),
-        });
+        })
+        .into_response();
     };
     let Some(store) = store else {
         return Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,
             error: Some("Autonomi is unavailable (ant CLI not found)".into()),
-        });
+        })
+        .into_response();
     };
 
     match jobbie::fetch_trail(&store, &address).await {
@@ -294,17 +385,22 @@ async fn api_trail(
                 .collect(),
             xophi,
             error: None,
-        }),
+        })
+        .into_response(),
         Err(e) => Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,
             error: Some(e),
-        }),
+        })
+        .into_response(),
     }
 }
 
-async fn cost_estimate(core: &SharedCore) -> Value {
-    let store: Option<CliAutStore> = core.lock().await.store.clone();
+async fn cost_estimate(state: &SharedCore) -> Value {
+    let store: Option<CliAutStore> = match current_core(state).await {
+        Some(core) => core.lock().await.store.clone(),
+        None => None,
+    };
     let Some(store) = store else {
         return json!({
             "available": false,
@@ -348,8 +444,8 @@ async fn cost_estimate(core: &SharedCore) -> Value {
     }
 }
 
-async fn api_cost(State(core): State<SharedCore>) -> Json<Value> {
-    Json(cost_estimate(&core).await)
+async fn api_cost(State(state): State<SharedCore>) -> Json<Value> {
+    Json(cost_estimate(&state).await)
 }
 
 #[derive(Debug, Deserialize)]
@@ -382,96 +478,270 @@ async fn send_json(socket: &mut futures_util::stream::SplitSink<WebSocket, Messa
     }
 }
 
-async fn snapshot_value(core: &SharedCore) -> Value {
+async fn snapshot_value(core: &LiveCore) -> Value {
     let snapshot = core.lock().await.state_snapshot();
     json!({ "type": "snapshot", "snapshot": snapshot })
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, State(core): State<SharedCore>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, core))
+async fn ws_handler(ws: WebSocketUpgrade, State(state): State<SharedCore>) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
-async fn handle_socket(socket: WebSocket, core: SharedCore) {
-    let (mut sink, mut stream) = socket.split();
-    let mut notifications = core.lock().await.subscribe();
+async fn handle_command_text(
+    text: &str,
+    core: Option<&LiveCore>,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+) -> bool {
+    match serde_json::from_str::<WebCommand>(text) {
+        Ok(command) => {
+            let is_quit = matches!(command, WebCommand::Quit);
+            let result = match core {
+                Some(core) => core.lock().await.execute(command.into()).await,
+                None => Err("Setup in progress".to_string()),
+            };
+            match result {
+                Ok(result) => {
+                    send_json(
+                        sink,
+                        json!({ "type": "command_result", "result": result }),
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    send_json(sink, json!({ "type": "error", "message": e })).await;
+                }
+            }
+            !is_quit
+        }
+        Err(e) => {
+            send_json(
+                sink,
+                json!({ "type": "error", "message": format!("bad command: {e}") }),
+            )
+            .await;
+            true
+        }
+    }
+}
 
-    send_json(&mut sink, snapshot_value(&core).await).await;
+async fn handle_socket(socket: WebSocket, state: SharedCore) {
+    let (mut sink, mut stream) = socket.split();
+    let mut state_notify = state.notify.subscribe();
+    let mut live_core = current_core(&state).await;
+    let mut notifications = match &live_core {
+        Some(core) => Some(core.lock().await.subscribe()),
+        None => None,
+    };
+
+    match &live_core {
+        Some(core) => send_json(&mut sink, snapshot_value(core).await).await,
+        None => {
+            send_json(&mut sink, json!({ "type": "phase", "phase": "setup" })).await;
+        }
+    }
 
     let mut dirty = false;
     let mut ticker = interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     loop {
-        tokio::select! {
-            _ = ticker.tick() => {
-                if dirty {
-                    dirty = false;
-                    if sink
-                        .send(Message::Text(
-                            serde_json::to_string(&snapshot_value(&core).await)
-                                .unwrap_or_else(|_| "{}".into())
-                                .into(),
-                        ))
-                        .await
-                        .is_err()
-                    {
+        if let Some(core) = live_core.clone() {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if dirty {
+                        dirty = false;
+                        if sink
+                            .send(Message::Text(
+                                serde_json::to_string(&snapshot_value(&core).await)
+                                    .unwrap_or_else(|_| "{}".into())
+                                    .into(),
+                            ))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+                notification = notifications.as_mut().expect("live core has notifications").recv() => {
+                    match notification {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            dirty = true;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                changed = state_notify.recv() => {
+                    if matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                         break;
                     }
                 }
-            }
-            notification = notifications.recv() => {
-                match notification {
-                    Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        dirty = true;
+                incoming = stream.next() => {
+                    match incoming {
+                        Some(Ok(Message::Text(text))) => {
+                            if !handle_command_text(&text, Some(&core), &mut sink).await {
+                                break;
+                            }
+                            dirty = true;
+                        }
+                        Some(Ok(Message::Close(_))) | None => break,
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) => break,
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
-            incoming = stream.next() => {
-                match incoming {
-                    Some(Ok(Message::Text(text))) => {
-                        match serde_json::from_str::<WebCommand>(&text) {
-                            Ok(command) => {
-                                let is_quit = matches!(command, WebCommand::Quit);
-                                let mut guard = core.lock().await;
-                                let result = guard.execute(command.into()).await;
-                                drop(guard);
-                                match result {
-                                    Ok(result) => {
-                                        send_json(
-                                            &mut sink,
-                                            json!({ "type": "command_result", "result": result }),
-                                        )
-                                        .await;
-                                    }
-                                    Err(e) => {
-                                        send_json(
-                                            &mut sink,
-                                            json!({ "type": "error", "message": e }),
-                                        )
-                                        .await;
-                                    }
-                                }
-                                dirty = true;
-                                if is_quit {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                send_json(
-                                    &mut sink,
-                                    json!({ "type": "error", "message": format!("bad command: {e}") }),
-                                )
-                                .await;
+        } else {
+            tokio::select! {
+                changed = state_notify.recv() => {
+                    match changed {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if let Some(core) = current_core(&state).await {
+                                notifications = Some(core.lock().await.subscribe());
+                                live_core = Some(core.clone());
+                                send_json(&mut sink, json!({ "type": "phase", "phase": "live" })).await;
+                                send_json(&mut sink, snapshot_value(&core).await).await;
                             }
                         }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) => break,
+                }
+                incoming = stream.next() => {
+                    match incoming {
+                        Some(Ok(Message::Text(text))) => {
+                            if !handle_command_text(&text, None, &mut sink).await {
+                                break;
+                            }
+                        }
+                        Some(Ok(Message::Close(_))) | None => break,
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) => break,
+                    }
                 }
             }
         }
+    }
+}
+async fn refresh_deps(state: &SharedCore) -> DepsStatus {
+    let deps = deps::check_all(state.x0x_name.as_deref(), &state.network).await;
+    *state.deps.lock().await = deps.clone();
+    let _ = state.notify.send(());
+    deps
+}
+
+async fn api_deps(State(state): State<SharedCore>) -> Json<Value> {
+    let deps = state.deps.lock().await.clone();
+    let mut value = serde_json::to_value(deps).unwrap_or_else(|_| json!({}));
+    value["live"] = json!(state.core.lock().await.is_some());
+    Json(value)
+}
+
+async fn api_install_x0x(State(state): State<SharedCore>) -> Json<Value> {
+    match deps::install_x0x(&state.http).await {
+        Ok(path) => {
+            let deps = refresh_deps(&state).await;
+            Json(json!({
+                "ok": true,
+                "path": path.display().to_string(),
+                "version": deps.x0x_cli.version,
+            }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn api_install_ant(State(state): State<SharedCore>) -> Json<Value> {
+    match deps::install_ant(&state.http).await {
+        Ok(path) => {
+            let deps = refresh_deps(&state).await;
+            Json(json!({
+                "ok": true,
+                "path": path.display().to_string(),
+                "version": deps.ant.version,
+            }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn api_start_x0xd(State(state): State<SharedCore>) -> Json<Value> {
+    match deps::start_x0xd(state.x0x_name.as_deref()).await {
+        Ok(_) => {
+            let deps = refresh_deps(&state).await;
+            Json(json!({ "ok": true, "version": deps.x0xd.version }))
+        }
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+fn load_xophi() -> Xophi {
+    let mut xophi = Xophi::new(PersonalityEngine::new(CORPUS), MachineAura::gather());
+    if let Some(saved) = SavedState::load() {
+        xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
+        xophi.jobbie_count = saved.jobbie_count;
+    }
+    xophi
+}
+
+async fn boot_live(state: &SharedCore) -> Result<(), String> {
+    let client = X0xClient::discover(state.x0x_name.as_deref()).map_err(|e| e.to_string())?;
+    match client.health().await {
+        Ok(health) if health.ok => {}
+        Ok(_) => return Err("x0xd is reachable but reports unhealthy.".to_string()),
+        Err(e) => {
+            return Err(format!(
+                "x0xd daemon not reachable: {e}\nStart it with: x0x start"
+            ));
+        }
+    }
+    let agent = client
+        .agent_id()
+        .await
+        .map_err(|e| format!("could not read agent identity: {e}"))?;
+
+    let store = match CliAutStore::discover_with(state.network.clone()) {
+        Ok(store) => match store.verify().await {
+            Ok(_) => Some(store),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
+    let nmtb = crate::nmtb::NmtbClient::connect(state.network.devnet_manifest.as_deref())
+        .await
+        .ok();
+    let warn_no_wallet = match &store {
+        Some(store) => store.has_wallet().await.is_none(),
+        None => false,
+    };
+
+    let core = Arc::new(Mutex::new(
+        AppCore::boot(InteractiveConfig {
+            client,
+            own_agent_id: agent.agent_id,
+            xophi: load_xophi(),
+            store,
+            nmtb,
+            warn_no_wallet,
+        })
+        .await,
+    ));
+    AppCore::spawn_producers(core.clone()).await;
+    *state.core.lock().await = Some(core);
+    refresh_deps(state).await;
+    let _ = state.notify.send(());
+    Ok(())
+}
+
+async fn api_go_live(State(state): State<SharedCore>) -> Json<Value> {
+    if state.core.lock().await.is_some() {
+        return Json(json!({ "ok": true }));
+    }
+    let _guard = state.booting.lock().await;
+    if state.core.lock().await.is_some() {
+        return Json(json!({ "ok": true }));
+    }
+    match boot_live(&state).await {
+        Ok(()) => Json(json!({ "ok": true })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
     }
 }
 

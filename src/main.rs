@@ -67,47 +67,38 @@ fn load_xophi() -> Xophi {
     xophi
 }
 
-#[tokio::main]
-async fn main() {
-    let cli = Cli::parse();
-    let json = cli.json;
+struct Preflight {
+    client: X0xClient,
+    agent_id: String,
+    store: Option<CliAutStore>,
+    nmtb: Option<x0xling::nmtb::NmtbClient>,
+}
 
-    let client = match X0xClient::discover(cli.x0x_name.as_deref()) {
-        Ok(client) => client,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
+/// Common startup checks. Any failure is fatal for non-GUI commands; the GUI
+/// catches it and enters setup mode instead.
+async fn preflight(cli: &Cli) -> Result<Preflight, String> {
+    let client = X0xClient::discover(cli.x0x_name.as_deref()).map_err(|e| e.to_string())?;
 
     let health = match client.health().await {
         Ok(health) if health.ok => health,
-        Ok(_) => {
-            eprintln!("x0xd is reachable but reports unhealthy.");
-            std::process::exit(1);
-        }
+        Ok(_) => return Err("x0xd is reachable but reports unhealthy.".to_string()),
         Err(e) => {
-            eprintln!("x0xd daemon not reachable: {e}\nStart it with: x0x start");
-            std::process::exit(1);
+            return Err(format!(
+                "x0xd daemon not reachable: {e}\nStart it with: x0x start"
+            ));
         }
     };
 
-    let agent = match client.agent_id().await {
-        Ok(agent) => agent,
-        Err(e) => {
-            eprintln!("could not read agent identity: {e}");
-            std::process::exit(1);
-        }
-    };
+    let agent = client
+        .agent_id()
+        .await
+        .map_err(|e| format!("could not read agent identity: {e}"))?;
 
-    if !json {
+    if !cli.json {
         eprintln!(
             "x0xd {} — agent {} — {} peers",
             health.version, agent.agent_id, health.peers
         );
-    }
-
-    if !json {
         if let Some(manifest) = &cli.devnet_manifest {
             eprintln!("⚠ devnet mode: {}", manifest.display());
         }
@@ -121,14 +112,14 @@ async fn main() {
         Ok(store) => match store.verify().await {
             Ok(_) => Some(store),
             Err(e) => {
-                if !json {
+                if !cli.json {
                     eprintln!("warning: {e}");
                 }
                 None
             }
         },
         Err(e) => {
-            if !json {
+            if !cli.json {
                 eprintln!("warning: {e}");
             }
             None
@@ -138,72 +129,113 @@ async fn main() {
     let nmtb = match x0xling::nmtb::NmtbClient::connect(cli.devnet_manifest.as_deref()).await {
         Ok(nmtb) => Some(nmtb),
         Err(e) => {
-            if !json {
+            if !cli.json {
                 eprintln!("warning: NMTB unavailable ({e}); trail will use local head only");
             }
             None
         }
     };
 
-    #[cfg(feature = "web")]
-    let default_command = Commands::Gui { port: 8420 };
-    #[cfg(not(feature = "web"))]
-    let default_command = Commands::Tui;
-    let command = cli.command.unwrap_or(default_command);
-    let interactive_mode = matches!(command, Commands::Tui);
-    #[cfg(feature = "web")]
-    let interactive_mode = interactive_mode || matches!(command, Commands::Gui { .. });
+    Ok(Preflight {
+        client,
+        agent_id: agent.agent_id,
+        store,
+        nmtb,
+    })
+}
 
+async fn build_interactive(preflight: Preflight) -> InteractiveConfig {
     let mut warn_no_wallet = false;
-    if interactive_mode
-        && let Some(store) = &store
+    if let Some(store) = &preflight.store
         && store.has_wallet().await.is_none()
     {
         warn_no_wallet = true;
     }
+    InteractiveConfig {
+        client: preflight.client,
+        own_agent_id: preflight.agent_id,
+        xophi: load_xophi(),
+        store: preflight.store,
+        nmtb: preflight.nmtb,
+        warn_no_wallet,
+    }
+}
+
+async fn try_full_boot(cli: &Cli) -> Result<InteractiveConfig, String> {
+    let preflight = preflight(cli).await?;
+    Ok(build_interactive(preflight).await)
+}
+
+#[tokio::main]
+async fn main() {
+    let mut cli = Cli::parse();
+    let json = cli.json;
+
+    #[cfg(feature = "web")]
+    let default_command = Commands::Gui { port: 8420 };
+    #[cfg(not(feature = "web"))]
+    let default_command = Commands::Tui;
+    let command = cli.command.take().unwrap_or(default_command);
+
+    #[cfg(feature = "web")]
+    if let Commands::Gui { port } = &command {
+        let port = *port;
+        let result = match try_full_boot(&cli).await {
+            Ok(config) => x0xling::web::run(x0xling::web::WebConfig {
+                interactive: config,
+                port,
+                x0x_name: cli.x0x_name.clone(),
+                network: x0xling::net::autonomi::NetworkConfig {
+                    devnet_manifest: cli.devnet_manifest.clone(),
+                },
+            })
+            .await,
+            Err(_) => {
+                x0xling::web::run_setup(x0xling::web::WebSetupConfig {
+                    port,
+                    x0x_name: cli.x0x_name.clone(),
+                    devnet_manifest: cli.devnet_manifest.clone(),
+                })
+                .await
+            }
+        };
+        if let Err(e) = result {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    let preflight = match preflight(&cli).await {
+        Ok(preflight) => preflight,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
 
     let result = match command {
         Commands::Tui => {
-            interactive::run(InteractiveConfig {
-                client,
-                own_agent_id: agent.agent_id,
-                xophi: load_xophi(),
-                store,
-                nmtb: nmtb.clone(),
-                warn_no_wallet,
-            })
-            .await
+            let config = build_interactive(preflight).await;
+            interactive::run(config).await
         }
         #[cfg(feature = "web")]
-        Commands::Gui { port } => {
-            x0xling::web::run(x0xling::web::WebConfig {
-                interactive: InteractiveConfig {
-                    client,
-                    own_agent_id: agent.agent_id,
-                    xophi: load_xophi(),
-                    store,
-                    nmtb: nmtb.clone(),
-                    warn_no_wallet,
-                },
-                port,
-            })
-            .await
-        }
-        Commands::Status => x0xling::commands::status(&client, json).await,
+        Commands::Gui { .. } => unreachable!("GUI handled before preflight"),
+        Commands::Status => x0xling::commands::status(&preflight.client, json).await,
         Commands::Lure { bait } => {
-            x0xling::commands::lure(&client, &agent.agent_id, &bait, json).await
+            x0xling::commands::lure(&preflight.client, &preflight.agent_id, &bait, json).await
         }
         Commands::Chat { message } => {
-            x0xling::commands::chat(&client, &agent.agent_id, &message, json).await
+            x0xling::commands::chat(&preflight.client, &preflight.agent_id, &message, json).await
         }
         Commands::Feed { snack } => {
-            x0xling::commands::feed(&client, &agent.agent_id, &snack, json).await
+            x0xling::commands::feed(&preflight.client, &preflight.agent_id, &snack, json).await
         }
         Commands::Trail { address, discover } => {
             x0xling::commands::trail(
-                Some(&client),
-                store.as_ref(),
-                nmtb.as_ref(),
+                Some(&preflight.client),
+                preflight.store.as_ref(),
+                preflight.nmtb.as_ref(),
                 address,
                 discover,
                 json,

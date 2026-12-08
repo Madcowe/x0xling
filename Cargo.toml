@@ -44,6 +44,9 @@ ant-core = "0.15.0"
 ant-protocol = "6.0.0"
 blake3 = "1"
 hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 zeroize = "1"
 
 [dev-dependencies]
