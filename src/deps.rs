@@ -134,7 +134,7 @@ async fn check_x0xd(name: Option<&str>) -> DepCheck {
             ok: true,
             installed: true,
             path: None,
-            version: Some(format!("{} · {} peers", health.version, health.peers)),
+            version: Some(health.version.clone()),
             error: None,
         },
         Ok(_) => DepCheck {
