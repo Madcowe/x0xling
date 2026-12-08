@@ -320,23 +320,23 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
-    let (store, nmtb, address, nmtb_connecting, explicit_address, xophi) = {
+    let (store, address, nmtb_connecting, explicit_address, xophi) = {
         let guard = core.lock().await;
         let explicit_address = query
             .address
             .as_deref()
             .is_some_and(|a| !a.trim().is_empty());
-        let address = query
-            .address
-            .filter(|a| !a.trim().is_empty())
-            .or_else(|| guard.xophi.latest_jobbie_addr.clone());
+        let explicit = query.address.filter(|a| !a.trim().is_empty());
+        let address = explicit
+            .clone()
+            .or_else(|| guard.xophi.latest_jobbie_addr.clone())
+            .or_else(|| guard.nmtb_trail_head.clone());
         let snapshot = guard.state_snapshot();
         let host_agent_id = snapshot
             .host_agent
             .unwrap_or_else(|| guard.own_agent_id.clone());
         (
             guard.store.clone(),
-            guard.nmtb.get().cloned(),
             address,
             guard.nmtb_connecting,
             explicit_address,
@@ -351,20 +351,8 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     // Only an address the user explicitly asked for should surface fetch
     // errors. Auto-resolved addresses (saved/latest/NMTB-discovered) can be
     // stale on a fresh live run; a missing jobbie means "no jobbies yet".
-    let mut suppress_fetch_error = !explicit_address;
+    let suppress_fetch_error = !explicit_address;
     let checking = address.is_none() && nmtb_connecting;
-    let mut address = address;
-    if address.is_none()
-        && let (Some(nmtb), Some(store)) = (&nmtb, &store)
-    {
-        address = nmtb
-            .discover_trail_heads(store, None)
-            .await
-            .ok()
-            .and_then(|heads| heads.into_iter().max_by_key(|(slot, _, _)| *slot))
-            .map(|(_, address, _)| address);
-        suppress_fetch_error |= address.is_some();
-    }
 
     let Some(address) = address else {
         return Json(TrailResponse {

@@ -49,6 +49,7 @@ pub struct AppCore {
     pub store: Option<CliAutStore>,
     pub nmtb: Arc<OnceCell<crate::nmtb::NmtbClient>>,
     pub nmtb_connecting: bool,
+    pub nmtb_trail_head: Option<String>,
     pub devnet_manifest: Option<PathBuf>,
     pub nmtb_frontier: Option<u64>,
     pub log: VecDeque<String>,
@@ -260,6 +261,7 @@ impl AppCore {
             store,
             nmtb: Arc::new(OnceCell::new()),
             nmtb_connecting: true,
+            nmtb_trail_head: None,
             devnet_manifest,
             nmtb_frontier: saved_frontier,
             log: VecDeque::new(),
@@ -384,23 +386,44 @@ impl AppCore {
         {
             let app = nmtb_app;
             tokio::spawn(async move {
-                let (cell, manifest) = {
+                let (cell, manifest, store) = {
                     let guard = app.lock().await;
-                    (guard.nmtb.clone(), guard.devnet_manifest.clone())
+                    (
+                        guard.nmtb.clone(),
+                        guard.devnet_manifest.clone(),
+                        guard.store.clone(),
+                    )
                 };
                 let result = crate::nmtb::NmtbClient::connect(manifest.as_deref()).await;
-                let mut guard = app.lock().await;
-                guard.nmtb_connecting = false;
                 match result {
                     Ok(nmtb) => {
+                        // Slow NMTB scan runs before the trail index is marked
+                        // ready so the UI's "checking" state covers the wait.
+                        let head = match &store {
+                            Some(store) => nmtb
+                                .discover_trail_heads(store, None)
+                                .await
+                                .ok()
+                                .and_then(|heads| {
+                                    heads.into_iter().max_by_key(|(slot, _, _)| *slot)
+                                })
+                                .map(|(_, address, _)| address),
+                            None => None,
+                        };
                         let _ = cell.set(nmtb);
+                        let mut guard = app.lock().await;
+                        guard.nmtb_trail_head = head;
+                        guard.nmtb_connecting = false;
                         guard.say(String::from("~ trail index connected."));
+                        guard.notify_change();
                     }
                     Err(e) => {
+                        let mut guard = app.lock().await;
+                        guard.nmtb_connecting = false;
                         guard.say(format!("! trail index unavailable: {e}"));
+                        guard.notify_change();
                     }
                 }
-                guard.notify_change();
             });
         }
     }

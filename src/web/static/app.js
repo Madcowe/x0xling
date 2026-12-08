@@ -16,6 +16,7 @@
     trailLoading: false,
     nmtbReady: false,
     nmtbConnecting: false,
+    trailPollTimer: null,
     cost: null,
     pendingSnack: null,
     deps: null,
@@ -501,6 +502,14 @@
       // Trail index state changed: re-run discovery even with no local address.
       if (!state.trailAddress) state.trailLoaded = false;
       if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
+    }
+    if (nmtbConnecting && !state.trailPollTimer) {
+      state.trailPollTimer = setInterval(() => {
+        if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
+      }, 1500);
+    } else if (!nmtbConnecting && state.trailPollTimer) {
+      clearInterval(state.trailPollTimer);
+      state.trailPollTimer = null;
     }
     if (snapshot.xophi_coords && state.trailMap && !state.trailLoaded) {
       state.trailMap.data.xophi = { agent_id: "", coords: snapshot.xophi_coords };
