@@ -302,7 +302,7 @@
     this.tooltip.innerHTML = `
       <h3>x0phi</h3>
       <p class="tooltip-address" data-copy-address="${escapeHtml(xophiData.agent_id)}"
-         title="Click to copy">addr: ${escapeHtml(xophiData.agent_id)}</p>
+         title="Click to copy">x0x identity: ${escapeHtml(xophiData.agent_id)}</p>
       <p class="tooltip-meta">x: ${escapeHtml(hexStrip(hc[0] || '0'))}, y: ${escapeHtml(hexStrip(hc[1] || '0'))}</p>`;
     this.tooltip.hidden = false;
     const width = this.tooltip.offsetWidth || 260;
