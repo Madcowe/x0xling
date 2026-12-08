@@ -22,7 +22,9 @@ pub const DIGESTION_MAX_SECS: f32 = 12.0;
 #[derive(Debug, Clone)]
 pub enum XophiState {
     Unhatched,
-    Hatching { deadline: Instant },
+    Hatching {
+        deadline: Instant,
+    },
     Visiting {
         host_agent: String,
         attention: AttentionMeter,
@@ -55,7 +57,10 @@ pub enum XophiAction {
         digestion_tale: String,
     },
     /// Attention hit zero; caller should move x0phi (or put her to sleep).
-    Hop { to_agent: Option<String>, reason: String },
+    Hop {
+        to_agent: Option<String>,
+        reason: String,
+    },
     SaveState,
 }
 
@@ -88,8 +93,9 @@ impl Xophi {
 
     pub fn host_agent(&self) -> Option<&str> {
         match &self.state {
-            XophiState::Visiting { host_agent, .. }
-            | XophiState::Digesting { host_agent, .. } => Some(host_agent),
+            XophiState::Visiting { host_agent, .. } | XophiState::Digesting { host_agent, .. } => {
+                Some(host_agent)
+            }
             XophiState::Hopping { from_agent, .. } => Some(from_agent),
             _ => None,
         }
@@ -97,8 +103,9 @@ impl Xophi {
 
     pub fn attention(&self) -> Option<&AttentionMeter> {
         match &self.state {
-            XophiState::Visiting { attention, .. }
-            | XophiState::Digesting { attention, .. } => Some(attention),
+            XophiState::Visiting { attention, .. } | XophiState::Digesting { attention, .. } => {
+                Some(attention)
+            }
             _ => None,
         }
     }
@@ -123,7 +130,9 @@ impl Xophi {
         let mut vars = self.context_vars(&host_agent);
         vars.push((
             "address",
-            self.latest_jobbie_addr.clone().unwrap_or_else(|| "nowhere".into()),
+            self.latest_jobbie_addr
+                .clone()
+                .unwrap_or_else(|| "nowhere".into()),
         ));
         let recovery = self.generate("recovery", &vars);
         self.state = XophiState::Visiting {
@@ -284,7 +293,12 @@ impl Xophi {
     }
 
     /// Build the departure message after a hop target is chosen.
-    pub fn departure(&self, from_agent: &str, to_agent: Option<String>, reason: &str) -> GossipMessage {
+    pub fn departure(
+        &self,
+        from_agent: &str,
+        to_agent: Option<String>,
+        reason: &str,
+    ) -> GossipMessage {
         GossipMessage::new(
             from_agent,
             MessageKind::Departure {
@@ -355,10 +369,7 @@ impl Xophi {
     }
 
     fn generate(&mut self, category: &str, vars: &[(&str, String)]) -> String {
-        let owned: HashMap<&str, &str> = vars
-            .iter()
-            .map(|(k, v)| (*k, v.as_str()))
-            .collect();
+        let owned: HashMap<&str, &str> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
         self.personality.generate(category, &owned)
     }
 }
@@ -369,12 +380,15 @@ fn short_peer(id: &str) -> String {
         let head: String = id.chars().take(6).collect();
         let tail: String = {
             let n = id.chars().count();
-            if n >= 4 { id.chars().skip(n - 4).collect() } else { String::new() }
+            if n >= 4 {
+                id.chars().skip(n - 4).collect()
+            } else {
+                String::new()
+            }
         };
         format!("{head}…{tail}")
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -418,7 +432,12 @@ mod tests {
         let mut x = xophi();
         x.hatch("host".into());
         let mut rng = StdRng::seed_from_u64(2);
-        let reaction = x.begin_feed("feeder".into(), "quantum spaghetti".into(), &vars(), &mut rng);
+        let reaction = x.begin_feed(
+            "feeder".into(),
+            "quantum spaghetti".into(),
+            &vars(),
+            &mut rng,
+        );
         assert!(reaction.is_some());
         assert!(matches!(x.state, XophiState::Digesting { .. }));
 
@@ -454,12 +473,8 @@ mod tests {
     #[test]
     fn record_jobbie_increments_chain() {
         let mut x = xophi();
-        let (announcement, celebration) = x.record_jobbie(
-            "ab12".into(),
-            "spaghetti",
-            "a tale",
-            &vars(),
-        );
+        let (announcement, celebration) =
+            x.record_jobbie("ab12".into(), "spaghetti", "a tale", &vars());
         assert_eq!(x.jobbie_count, 1);
         assert_eq!(x.latest_jobbie_addr.as_deref(), Some("ab12"));
         assert!(!celebration.is_empty());

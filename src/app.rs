@@ -36,6 +36,7 @@ pub struct InteractiveConfig {
     pub own_agent_id: String,
     pub xophi: Xophi,
     pub store: Option<CliAutStore>,
+    pub nmtb: Option<crate::nmtb::NmtbClient>,
     pub warn_no_wallet: bool,
 }
 
@@ -45,6 +46,8 @@ pub struct AppCore {
     pub own_agent_id: String,
     pub xophi: Xophi,
     pub store: Option<CliAutStore>,
+    pub nmtb: Option<crate::nmtb::NmtbClient>,
+    pub nmtb_frontier: Option<u64>,
     pub log: VecDeque<String>,
     pub message_log: MessageLog,
     pub tracker: HostTracker,
@@ -93,10 +96,18 @@ pub enum AppCommand {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CommandResult {
-    Chat { reply: String },
-    Feed { reaction: String },
-    Lure { bait: String },
-    Trail { lines: Vec<String> },
+    Chat {
+        reply: String,
+    },
+    Feed {
+        reaction: String,
+    },
+    Lure {
+        bait: String,
+    },
+    Trail {
+        lines: Vec<String>,
+    },
     Status {
         state: String,
         attention_pct: u8,
@@ -134,20 +145,30 @@ fn fold_identity_to_2d(id: &str) -> Option<[f64; 2]> {
 /// Fold any 64-hex-char identifier into two 32-char hex strings of the raw u128 coords.
 #[cfg(feature = "web")]
 pub fn fold_hex_to_2d_hex(hex: &str) -> Option<[String; 2]> {
-    if hex.len() != 64 { return None; }
+    if hex.len() != 64 {
+        return None;
+    }
     let mut bytes = [0u8; 32];
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
     }
     let coords = fold(&XorName(bytes), 2).ok()?;
-    Some([format!("{:032x}", coords.first()?), format!("{:032x}", coords.get(1)?)])
+    Some([
+        format!("{:032x}", coords.first()?),
+        format!("{:032x}", coords.get(1)?),
+    ])
 }
 
 #[cfg(feature = "web")]
 fn fold_identity_to_2d_hex(id: &str) -> Option<[String; 2]> {
-    if let Some(coords) = fold_hex_to_2d_hex(id) { return Some(coords); }
+    if let Some(coords) = fold_hex_to_2d_hex(id) {
+        return Some(coords);
+    }
     let coords = fold(&XorName::from_content(id.as_bytes()), 2).ok()?;
-    Some([format!("{:032x}", coords.first()?), format!("{:032x}", coords.get(1)?)])
+    Some([
+        format!("{:032x}", coords.first()?),
+        format!("{:032x}", coords.get(1)?),
+    ])
 }
 
 fn categorize_log(line: &str) -> &'static str {
@@ -187,6 +208,7 @@ impl AppCore {
             own_agent_id,
             mut xophi,
             store,
+            nmtb,
             warn_no_wallet,
         } = config;
 
@@ -194,11 +216,17 @@ impl AppCore {
         let mut tracker = HostTracker::default();
         let saved = SavedState::load();
         let saved_addr = saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone());
-        let saved_count = saved.map(|s| s.jobbie_count).unwrap_or(0);
+        let saved_count = saved.as_ref().map(|s| s.jobbie_count).unwrap_or(0);
+        let saved_frontier = saved.as_ref().and_then(|s| s.nmtb_frontier);
 
-        let outcome =
-            listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved_addr)
-                .await;
+        let outcome = listen_before_hatch(
+            &client,
+            &own_agent_id,
+            &mut message_log,
+            &mut tracker,
+            saved_addr,
+        )
+        .await;
         if let Some(addr) = outcome.recovered_jobbie_addr.clone() {
             xophi.latest_jobbie_addr = Some(addr);
         }
@@ -236,6 +264,8 @@ impl AppCore {
             own_agent_id,
             xophi,
             store,
+            nmtb,
+            nmtb_frontier: saved_frontier,
             log: VecDeque::new(),
             message_log,
             tracker,
@@ -341,6 +371,7 @@ impl AppCore {
                 if !pending.is_empty() {
                     let app = app.clone();
                     let store = guard.store.clone();
+                    let nmtb = guard.nmtb.clone();
                     tokio::spawn(async move {
                         for (snack, feeder_agent, tale) in pending {
                             let xophi = {
@@ -350,6 +381,7 @@ impl AppCore {
                             Self::create_jobbie(
                                 app.clone(),
                                 store.clone(),
+                                nmtb.clone(),
                                 xophi,
                                 feeder_agent,
                                 snack,
@@ -419,6 +451,7 @@ impl AppCore {
         let mut state = SavedState {
             latest_jobbie_addr: self.xophi.latest_jobbie_addr.clone(),
             jobbie_count: self.xophi.jobbie_count,
+            nmtb_frontier: self.nmtb_frontier,
         };
         // Don't regress the persisted head if another process wrote a newer one.
         if let Some(existing) = SavedState::load() {
@@ -515,7 +548,9 @@ impl AppCore {
                     let reply = self.xophi.receive_chat(text, &vars);
                     let response = GossipMessage::new(
                         &self.own_agent_id,
-                        MessageKind::ChatReply { text: reply.clone() },
+                        MessageKind::ChatReply {
+                            text: reply.clone(),
+                        },
                     );
                     self.publish_local(&response);
                     self.say(format!("peer: {text}"));
@@ -542,7 +577,9 @@ impl AppCore {
                     let reply = self.xophi.receive_chat(text, &vars);
                     let response = GossipMessage::new(
                         &self.own_agent_id,
-                        MessageKind::ChatReply { text: reply.clone() },
+                        MessageKind::ChatReply {
+                            text: reply.clone(),
+                        },
                     );
                     self.publish_local(&response);
                     self.say(format!("you: {text}"));
@@ -602,9 +639,7 @@ impl AppCore {
                         .client
                         .discovered_agents()
                         .await
-                        .map(|agents| {
-                            agents.into_iter().map(|a| a.agent_id).collect::<Vec<_>>()
-                        })
+                        .map(|agents| agents.into_iter().map(|a| a.agent_id).collect::<Vec<_>>())
                         .unwrap_or_default();
                     let target = self.xophi.choose_hop(
                         &self.message_log,
@@ -657,6 +692,7 @@ impl AppCore {
     pub async fn create_jobbie(
         app: Arc<Mutex<Self>>,
         store: Option<CliAutStore>,
+        nmtb: Option<crate::nmtb::NmtbClient>,
         mut xophi: Xophi,
         feeder_agent: String,
         snack: String,
@@ -666,6 +702,7 @@ impl AppCore {
         let outcome = jobbie::create_and_store_jobbie(
             store.as_ref().map(|s| s as &dyn AutStore),
             cost_client.as_ref(),
+            nmtb.as_ref(),
             &mut xophi,
             &feeder_agent,
             &snack,
@@ -683,10 +720,14 @@ impl AppCore {
                     let count = guard.xophi.jobbie_count;
                     guard.say(format!("~ jobbie #{count} stored: {addr}"));
                 }
+                if let JobbieOutcome::Stored { jobbie, .. } = &outcome
+                    && let Some(slot) = jobbie.slot_number
+                {
+                    guard.say(format!("~ nmtb slot: {slot}"));
+                    guard.nmtb_frontier = Some(slot + 1);
+                }
             }
-            JobbieOutcome::Orphaned {
-                warning, path, ..
-            } => {
+            JobbieOutcome::Orphaned { warning, path, .. } => {
                 guard.say(format!("! {warning}"));
                 guard.say(format!("~ orphan saved locally: {path}"));
                 guard.say(format!("x0phi: {}", outcome.celebration()));
@@ -765,14 +806,23 @@ impl AppCore {
                 })
             }
             AppCommand::Trail { address } => {
-                let address = address
+                let mut address = address
                     .filter(|a| !a.trim().is_empty())
-                    .or_else(|| self.xophi.latest_jobbie_addr.clone())
-                    .ok_or_else(|| "no jobbie address known yet.".to_string())?;
-                let store = self
-                    .store
-                    .as_ref()
-                    .ok_or_else(|| "the Autonomi portal is closed (ant CLI unavailable).".to_string())?;
+                    .or_else(|| self.xophi.latest_jobbie_addr.clone());
+                if address.is_none()
+                    && let (Some(nmtb), Some(store)) = (&self.nmtb, &self.store)
+                {
+                    address = nmtb
+                        .discover_trail_heads(store, None)
+                        .await
+                        .ok()
+                        .and_then(|heads| heads.into_iter().max_by_key(|(slot, _, _)| *slot))
+                        .map(|(_, address, _)| address);
+                }
+                let address = address.ok_or_else(|| "no jobbie address known yet.".to_string())?;
+                let store = self.store.as_ref().ok_or_else(|| {
+                    "the Autonomi portal is closed (ant CLI unavailable).".to_string()
+                })?;
                 let mut trail = jobbie::fetch_trail(store, &address)
                     .await
                     .map_err(|e| format!("trail error: {e}"))?;
@@ -885,8 +935,14 @@ pub async fn rehatch(app: Arc<Mutex<AppCore>>) {
     };
     let mut message_log = MessageLog::default();
     let mut tracker = HostTracker::default();
-    let outcome =
-        listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved).await;
+    let outcome = listen_before_hatch(
+        &client,
+        &own_agent_id,
+        &mut message_log,
+        &mut tracker,
+        saved,
+    )
+    .await;
 
     let mut guard = app.lock().await;
     if let Some(addr) = outcome.recovered_jobbie_addr {

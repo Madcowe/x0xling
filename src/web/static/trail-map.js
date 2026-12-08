@@ -238,11 +238,14 @@
     const rect = circle.getBoundingClientRect();
     const stageRect = this.stage.getBoundingClientRect();
     const hc = jobbie.hex_coords || [];
+    const slot = jobbie.slot_number == null ? "" :
+      `<p class="tooltip-meta">nmtb slot: ${escapeHtml(jobbie.slot_number)}</p>`;
     this.tooltip.innerHTML = `
       <h3>Jobbie #${escapeHtml(jobbie.number)} · ${escapeHtml(jobbie.snack)}</h3>
       <p class="tooltip-address" data-copy-address="${escapeHtml(jobbie.address)}"
          title="Click to copy">addr: ${escapeHtml(jobbie.address)}</p>
       <p class="tooltip-meta">x: ${escapeHtml(hexStrip(hc[0] || '0'))}, y: ${escapeHtml(hexStrip(hc[1] || '0'))}</p>
+      ${slot}
       <p class="tooltip-meta">${escapeHtml(jobbie.timestamp || "unknown time")}</p>
       <p class="tooltip-meta">feeder: ${escapeHtml(jobbie.feeder)}</p>
       <p class="tooltip-tale">${escapeHtml(jobbie.tale_preview || "")}</p>`;
@@ -354,17 +357,21 @@
     const byAddress = new Map(jobbies.map((jobbie) => [jobbie.address, jobbie]));
     const lines = svgEl("g", { class: "trail-lines" });
     for (const jobbie of jobbies) {
-      if (!jobbie.coords || !jobbie.previous_address) continue;
-      const previous = byAddress.get(jobbie.previous_address);
-      if (!previous || !previous.coords) continue;
-      lines.appendChild(svgEl("line", {
-        x1: jobbie.coords[0],
-        y1: 1 - jobbie.coords[1],
-        x2: previous.coords[0],
-        y2: 1 - previous.coords[1],
-        class: "trail-link",
-        "stroke-width": stroke,
-      }));
+      if (!jobbie.coords || !Array.isArray(jobbie.previous_addresses)) continue;
+      const merge = jobbie.previous_addresses.length > 1;
+      for (const previousAddress of jobbie.previous_addresses) {
+        const previous = byAddress.get(previousAddress);
+        if (!previous || !previous.coords) continue;
+        lines.appendChild(svgEl("line", {
+          x1: jobbie.coords[0],
+          y1: 1 - jobbie.coords[1],
+          x2: previous.coords[0],
+          y2: 1 - previous.coords[1],
+          class: merge ? "trail-link trail-link-merge" : "trail-link",
+          "stroke-width": stroke,
+          "stroke-dasharray": merge ? `${stroke * 4} ${stroke * 3}` : "none",
+        }));
+      }
     }
     this.svg.appendChild(lines);
 

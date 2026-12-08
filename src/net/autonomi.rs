@@ -150,10 +150,7 @@ impl CliAutStore {
 
     /// Wallet address if one is configured (public info only).
     pub async fn has_wallet(&self) -> Option<String> {
-        let child = self
-            .base_cmd()
-            .args(["wallet", "address"])
-            .output();
+        let child = self.base_cmd().args(["wallet", "address"]).output();
         let output = tokio::time::timeout(std::time::Duration::from_secs(10), child)
             .await
             .ok()?
@@ -184,8 +181,11 @@ impl CliAutStore {
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
-        serde_json::from_str(stdout.trim())
-            .map_err(|e| aut_err(format!("could not parse ant cost output: {e} (raw: {stdout})")))
+        serde_json::from_str(stdout.trim()).map_err(|e| {
+            aut_err(format!(
+                "could not parse ant cost output: {e} (raw: {stdout})"
+            ))
+        })
     }
 
     /// Upload a file publicly and return its hex address.
@@ -262,7 +262,13 @@ impl AutStore for CliAutStore {
 /// Tries JSON shapes first; falls back to the last 64-char hex run in stdout.
 pub fn parse_upload_address(stdout: &str) -> Result<String> {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
-        for key in ["address", "addr", "public_address", "data_address", "xor_address"] {
+        for key in [
+            "address",
+            "addr",
+            "public_address",
+            "data_address",
+            "xor_address",
+        ] {
             if let Some(addr) = value.get(key).and_then(|v| v.as_str())
                 && is_hex_address(addr)
             {
@@ -284,7 +290,11 @@ pub fn parse_upload_address(stdout: &str) -> Result<String> {
         .rev()
         .find(|chunk| chunk.len() == 64)
         .map(|s| s.to_ascii_lowercase())
-        .ok_or_else(|| aut_err(format!("no Autonomi address found in upload output: {stdout}")))
+        .ok_or_else(|| {
+            aut_err(format!(
+                "no Autonomi address found in upload output: {stdout}"
+            ))
+        })
 }
 
 fn is_hex_address(s: &str) -> bool {

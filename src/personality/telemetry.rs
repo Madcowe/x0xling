@@ -86,6 +86,10 @@ mod tests {
         let chat = aura.chat_vars();
         assert!(!chat.iter().any(|(k, _)| *k == "hostname"));
         let jobbie = aura.jobbie_vars();
-        assert!(jobbie.iter().any(|(k, v)| *k == "hostname" && v == "secret-box"));
+        assert!(
+            jobbie
+                .iter()
+                .any(|(k, v)| *k == "hostname" && v == "secret-box")
+        );
     }
 }

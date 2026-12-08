@@ -94,11 +94,7 @@ pub fn score_lure(lure: &LureRecord, now_ms: u64, random_roll: u32) -> u32 {
     word_count * 2 + random_roll.min(19) + recency
 }
 
-pub fn pick_best_lure(
-    lures: &[LureRecord],
-    now_ms: u64,
-    rng: &mut impl Rng,
-) -> Option<String> {
+pub fn pick_best_lure(lures: &[LureRecord], now_ms: u64, rng: &mut impl Rng) -> Option<String> {
     lures
         .iter()
         .map(|lure| (score_lure(lure, now_ms, rng.random_range(0..20)), lure))

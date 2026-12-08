@@ -52,6 +52,9 @@ enum Commands {
     Trail {
         /// Autonomi address to start from (default: latest known)
         address: Option<String>,
+        /// Force NMTB discovery of all lineages
+        #[arg(long)]
+        discover: bool,
     },
 }
 
@@ -132,6 +135,16 @@ async fn main() {
         }
     };
 
+    let nmtb = match x0xling::nmtb::NmtbClient::connect(cli.devnet_manifest.as_deref()).await {
+        Ok(nmtb) => Some(nmtb),
+        Err(e) => {
+            if !json {
+                eprintln!("warning: NMTB unavailable ({e}); trail will use local head only");
+            }
+            None
+        }
+    };
+
     let command = cli.command.unwrap_or(Commands::Interactive);
     let interactive_mode = matches!(command, Commands::Interactive);
     #[cfg(feature = "web")]
@@ -152,6 +165,7 @@ async fn main() {
                 own_agent_id: agent.agent_id,
                 xophi: load_xophi(),
                 store,
+                nmtb: nmtb.clone(),
                 warn_no_wallet,
             })
             .await
@@ -164,6 +178,7 @@ async fn main() {
                     own_agent_id: agent.agent_id,
                     xophi: load_xophi(),
                     store,
+                    nmtb: nmtb.clone(),
                     warn_no_wallet,
                 },
                 port,
@@ -180,8 +195,16 @@ async fn main() {
         Commands::Feed { snack } => {
             x0xling::commands::feed(&client, &agent.agent_id, &snack, json).await
         }
-        Commands::Trail { address } => {
-            x0xling::commands::trail(Some(&client), store.as_ref(), address, json).await
+        Commands::Trail { address, discover } => {
+            x0xling::commands::trail(
+                Some(&client),
+                store.as_ref(),
+                nmtb.as_ref(),
+                address,
+                discover,
+                json,
+            )
+            .await
         }
     };
 

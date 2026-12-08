@@ -274,6 +274,7 @@ h1::before { content: "✦ "; color: var(--accent); }
 .trail-jobbie.new { animation: jobbieIn .35s cubic-bezier(.2, .9, .3, 1.3); }
 @keyframes jobbieIn { from { opacity: 0; } to { opacity: 1; } }
 .trail-link { stroke: var(--muted); opacity: .48; fill: none; }
+.trail-link-merge { stroke: var(--accent); opacity: .72; }
 .trail-label { fill: var(--fg); font-family: var(--mono); pointer-events: none; }
 .xophi-marker { pointer-events: auto; cursor: pointer; }
 .xophi-pulse { fill: var(--accent); opacity: .25; animation: pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }

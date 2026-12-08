@@ -12,8 +12,7 @@ use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{
-    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-    enable_raw_mode,
+    Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use crossterm::{execute, queue};
 use futures_util::StreamExt;
@@ -51,11 +50,31 @@ impl StyledLine {
 }
 
 const COMMANDS: &[CommandEntry] = &[
-    CommandEntry { name: "/feed",   args: "<snack>", description: "Feed x0phi a snack" },
-    CommandEntry { name: "/lure",   args: "<bait>",  description: "Cast a lure" },
-    CommandEntry { name: "/trail",  args: "[addr]",  description: "View a jobbie trail" },
-    CommandEntry { name: "/status", args: "",         description: "Show x0phi's status" },
-    CommandEntry { name: "/quit",   args: "",         description: "Exit x0xling" },
+    CommandEntry {
+        name: "/feed",
+        args: "<snack>",
+        description: "Feed x0phi a snack",
+    },
+    CommandEntry {
+        name: "/lure",
+        args: "<bait>",
+        description: "Cast a lure",
+    },
+    CommandEntry {
+        name: "/trail",
+        args: "[addr]",
+        description: "View a jobbie trail",
+    },
+    CommandEntry {
+        name: "/status",
+        args: "",
+        description: "Show x0phi's status",
+    },
+    CommandEntry {
+        name: "/quit",
+        args: "",
+        description: "Exit x0xling",
+    },
 ];
 
 struct App {
@@ -151,10 +170,7 @@ pub async fn run(config: InteractiveConfig) -> Result<(), String> {
     run_terminal(app, core).await
 }
 
-async fn run_terminal(
-    app: Arc<Mutex<App>>,
-    core: Arc<Mutex<AppCore>>,
-) -> Result<(), String> {
+async fn run_terminal(app: Arc<Mutex<App>>, core: Arc<Mutex<AppCore>>) -> Result<(), String> {
     enable_raw_mode().map_err(|e| e.to_string())?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, Hide).map_err(|e| e.to_string())?;
@@ -172,10 +188,9 @@ async fn run_terminal(
         if !goodbye.is_empty() {
             core_guard.say(format!("x0phi: {goodbye}"));
         }
-        let departure =
-            core_guard
-                .xophi
-                .departure(&core_guard.own_agent_id, None, "host_offline");
+        let departure = core_guard
+            .xophi
+            .departure(&core_guard.own_agent_id, None, "host_offline");
         core_guard.publish(&departure);
     }
     core_guard.quit = true;
@@ -317,7 +332,11 @@ fn render(app: &mut App, core: &mut AppCore, stdout: &mut io::Stdout) -> io::Res
     queue!(stdout, MoveTo(0, 0), Clear(ClearType::All))?;
 
     app.anim_frame = app.anim_frame.wrapping_add(1);
-    let art = ascii_art(&core.xophi.state, core.xophi.attention_pct(), app.anim_frame);
+    let art = ascii_art(
+        &core.xophi.state,
+        core.xophi.attention_pct(),
+        app.anim_frame,
+    );
     let mut lines: Vec<StyledLine> = Vec::new();
     lines.push(StyledLine::new(border_top(inner), Some(Color::DarkCyan)));
     for art_line in &art {

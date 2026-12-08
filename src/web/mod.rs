@@ -55,7 +55,9 @@ use tokio::sync::Mutex;
 use tokio::time::{MissedTickBehavior, interval};
 use tower_http::cors::{Any, CorsLayer};
 
-use crate::app::{AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d, fold_hex_to_2d_hex};
+use crate::app::{
+    AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d, fold_hex_to_2d_hex,
+};
 use crate::jobbie::{self, Jobbie};
 use crate::net::autonomi::CliAutStore;
 
@@ -128,28 +130,26 @@ struct LureRequest {
 }
 
 fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
-    (status, Json(json!({ "ok": false, "error": message.into() }))).into_response()
+    (
+        status,
+        Json(json!({ "ok": false, "error": message.into() })),
+    )
+        .into_response()
 }
 
-async fn api_chat(
-    State(core): State<SharedCore>,
-    Json(request): Json<ChatRequest>,
-) -> Response {
+async fn api_chat(State(core): State<SharedCore>, Json(request): Json<ChatRequest>) -> Response {
     let mut core = core.lock().await;
-    match core
-        .execute(AppCommand::Chat { text: request.text })
-        .await
-    {
+    match core.execute(AppCommand::Chat { text: request.text }).await {
         Ok(CommandResult::Chat { reply }) => Json(json!({ "reply": reply })).into_response(),
-        Ok(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "unexpected command result"),
+        Ok(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "unexpected command result",
+        ),
         Err(e) => error_response(StatusCode::CONFLICT, e),
     }
 }
 
-async fn api_feed(
-    State(core): State<SharedCore>,
-    Json(request): Json<FeedRequest>,
-) -> Response {
+async fn api_feed(State(core): State<SharedCore>, Json(request): Json<FeedRequest>) -> Response {
     let reaction = {
         let mut guard = core.lock().await;
         match guard
@@ -172,17 +172,14 @@ async fn api_feed(
     Json(json!({ "reaction": reaction, "cost_estimate": cost })).into_response()
 }
 
-async fn api_lure(
-    State(core): State<SharedCore>,
-    Json(request): Json<LureRequest>,
-) -> Response {
+async fn api_lure(State(core): State<SharedCore>, Json(request): Json<LureRequest>) -> Response {
     let mut core = core.lock().await;
-    match core
-        .execute(AppCommand::Lure { bait: request.bait })
-        .await
-    {
+    match core.execute(AppCommand::Lure { bait: request.bait }).await {
         Ok(CommandResult::Lure { .. }) => Json(json!({ "ok": true })).into_response(),
-        Ok(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "unexpected command result"),
+        Ok(_) => error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "unexpected command result",
+        ),
         Err(e) => error_response(StatusCode::CONFLICT, e),
     }
 }
@@ -209,7 +206,8 @@ struct TrailJobbie {
     tale_preview: String,
     feeder: String,
     timestamp: String,
-    previous_address: Option<String>,
+    previous_addresses: Vec<String>,
+    slot_number: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -231,7 +229,8 @@ fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
         tale_preview: jobbie.digestion_tale.chars().take(100).collect(),
         feeder: jobbie.feeder_agent_id,
         timestamp: jobbie.timestamp,
-        previous_address: jobbie.previous_jobbie,
+        previous_addresses: jobbie.previous_jobbies,
+        slot_number: jobbie.slot_number,
     }
 }
 
@@ -239,7 +238,7 @@ async fn api_trail(
     State(core): State<SharedCore>,
     Query(query): Query<TrailQuery>,
 ) -> Json<TrailResponse> {
-    let (store, address, xophi) = {
+    let (store, nmtb, mut address, xophi) = {
         let guard = core.lock().await;
         let address = query
             .address
@@ -251,6 +250,7 @@ async fn api_trail(
             .unwrap_or_else(|| guard.own_agent_id.clone());
         (
             guard.store.clone(),
+            guard.nmtb.clone(),
             address,
             TrailXophi {
                 agent_id: host_agent_id,
@@ -259,6 +259,17 @@ async fn api_trail(
             },
         )
     };
+
+    if address.is_none()
+        && let (Some(nmtb), Some(store)) = (&nmtb, &store)
+    {
+        address = nmtb
+            .discover_trail_heads(store, None)
+            .await
+            .ok()
+            .and_then(|heads| heads.into_iter().max_by_key(|(slot, _, _)| *slot))
+            .map(|(_, address, _)| address);
+    }
 
     let Some(address) = address else {
         return Json(TrailResponse {
@@ -304,19 +315,17 @@ async fn cost_estimate(core: &SharedCore) -> Value {
     // Representative 2KB jobbie-shaped payload. `ant file cost` is a free
     // network query and does not need a configured wallet.
     let representative = json!({
-        "version": 1,
+        "version": 2,
         "timestamp": chrono::Utc::now().to_rfc3339(),
         "feeder_agent_id": "0".repeat(64),
         "machine_aura": {},
         "snack": "cookie",
         "digestion_tale": "x".repeat(1600),
-        "previous_jobbie": null,
+        "previous_jobbies": [],
         "jobbie_number": 1,
     });
-    let path: PathBuf = std::env::temp_dir().join(format!(
-        "x0xling-cost-{}.json",
-        uuid::Uuid::new_v4()
-    ));
+    let path: PathBuf =
+        std::env::temp_dir().join(format!("x0xling-cost-{}.json", uuid::Uuid::new_v4()));
     let payload = serde_json::to_vec_pretty(&representative).unwrap_or_default();
     if let Err(e) = tokio::fs::write(&path, payload).await {
         return json!({ "available": false, "reason": format!("temp write failed: {e}") });
@@ -378,10 +387,7 @@ async fn snapshot_value(core: &SharedCore) -> Value {
     json!({ "type": "snapshot", "snapshot": snapshot })
 }
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    State(core): State<SharedCore>,
-) -> impl IntoResponse {
+async fn ws_handler(ws: WebSocketUpgrade, State(core): State<SharedCore>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, core))
 }
 
@@ -495,8 +501,9 @@ mod tests {
             MachineAura::gather(),
             "pizza",
             &"t".repeat(180),
-            Some("ab".repeat(32)),
+            vec!["ab".repeat(32)],
             7,
+            Some(9),
         );
         let address = "11".repeat(32);
         let item = trail_jobbie(address.clone(), jobbie);
@@ -504,8 +511,8 @@ mod tests {
         assert_eq!(item.number, 7);
         assert_eq!(item.snack, "pizza");
         assert_eq!(item.tale_preview.chars().count(), 100);
-        assert_eq!(item.previous_address, Some("ab".repeat(32)));
-        assert!(item.coords.is_some());
+        assert_eq!(item.previous_addresses, vec!["ab".repeat(32)]);
+        assert_eq!(item.slot_number, Some(9));
         assert!(item.hex_coords.is_some());
         let hc = item.hex_coords.unwrap();
         assert_eq!(hc[0].len(), 32);

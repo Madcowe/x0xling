@@ -83,8 +83,9 @@ async fn jobbie_roundtrip_and_trail() {
         MachineAura::gather(),
         "quantum spaghetti",
         "the first tale",
-        None,
+        Vec::new(),
         1,
+        None,
     );
     let first_json = first.to_pretty_json();
     let first_addr = store
@@ -96,32 +97,32 @@ async fn jobbie_roundtrip_and_trail() {
     let downloaded = store.download(&first_addr).await.expect("download first");
     let parsed: Jobbie = serde_json::from_slice(&downloaded).expect("parse first");
     assert_eq!(parsed.snack, "quantum spaghetti");
-    assert_eq!(parsed.previous_jobbie, None);
-    assert_eq!(parsed.version, 1);
+    assert!(parsed.previous_jobbies.is_empty());
+    assert_eq!(parsed.version, 2);
+    assert_eq!(parsed.slot_number, None);
 
     let second = Jobbie::new(
         "test-feeder",
         MachineAura::gather(),
         "cosmic custard",
         "the second tale",
-        Some(first_addr.clone()),
+        vec![first_addr.clone()],
         2,
+        Some(1),
     );
     let second_addr = store
         .upload_public(second.to_pretty_json().as_bytes())
         .await
         .expect("upload second jobbie");
 
-    let trail = fetch_trail(&store, &second_addr)
-        .await
-        .expect("walk trail");
+    let trail = fetch_trail(&store, &second_addr).await.expect("walk trail");
     assert_eq!(trail.len(), 2);
     assert_eq!(trail[0].0, second_addr);
     assert_eq!(trail[0].1.snack, "cosmic custard");
     assert_eq!(trail[1].0, first_addr);
     assert_eq!(trail[1].1.snack, "quantum spaghetti");
-    assert_eq!(trail[0].1.previous_jobbie.as_deref(), Some(first_addr.as_str()));
-    assert_eq!(trail[1].1.previous_jobbie, None);
+    assert_eq!(trail[0].1.previous_jobbies, vec![first_addr.clone()]);
+    assert!(trail[1].1.previous_jobbies.is_empty());
 
     devnet.shutdown().await.expect("shutdown devnet");
     println!("trail verified: {second_addr} -> {first_addr}");

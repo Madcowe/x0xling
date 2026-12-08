@@ -13,6 +13,8 @@ use crate::jobbie::Jobbie;
 pub struct SavedState {
     pub latest_jobbie_addr: Option<String>,
     pub jobbie_count: u32,
+    #[serde(default)]
+    pub nmtb_frontier: Option<u64>,
 }
 
 pub fn data_dir() -> PathBuf {
@@ -72,6 +74,7 @@ mod tests {
         let state = SavedState {
             latest_jobbie_addr: Some("ab12".into()),
             jobbie_count: 4,
+            nmtb_frontier: Some(12),
         };
         let json = serde_json::to_string(&state).unwrap();
         let parsed: SavedState = serde_json::from_str(&json).unwrap();
@@ -81,6 +84,10 @@ mod tests {
     #[test]
     fn data_dir_ends_with_x0xling() {
         let dir = data_dir();
-        assert!(dir.ends_with("x0xling"), "unexpected data dir: {}", dir.display());
+        assert!(
+            dir.ends_with("x0xling"),
+            "unexpected data dir: {}",
+            dir.display()
+        );
     }
 }

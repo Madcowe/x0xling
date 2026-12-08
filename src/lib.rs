@@ -8,9 +8,10 @@ pub mod commands;
 pub mod interactive;
 pub mod jobbie;
 pub mod net;
+pub mod nmtb;
 pub mod persist;
 pub mod personality;
 pub mod protocol;
+pub mod state;
 #[cfg(feature = "web")]
 pub mod web;
-pub mod state;

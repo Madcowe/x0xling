@@ -47,7 +47,6 @@ impl From<std::io::Error> for X0xError {
     }
 }
 
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct HealthResponse {
     #[serde(default)]
@@ -135,7 +134,12 @@ impl X0xClient {
             format!("http://{api}")
         };
         let token = std::fs::read_to_string(&token_path)
-            .map_err(|e| X0xError(format!("api-token unreadable at {}: {e}", token_path.display())))?
+            .map_err(|e| {
+                X0xError(format!(
+                    "api-token unreadable at {}: {e}",
+                    token_path.display()
+                ))
+            })?
             .trim()
             .to_string();
 
@@ -338,7 +342,11 @@ mod tests {
     fn data_dirs_use_platform_data_directory() {
         let default_dir = x0x_data_dir(None).unwrap();
         let named_dir = x0x_data_dir(Some("local")).unwrap();
-        assert!(default_dir.ends_with("x0x"), "unexpected data dir: {}", default_dir.display());
+        assert!(
+            default_dir.ends_with("x0x"),
+            "unexpected data dir: {}",
+            default_dir.display()
+        );
         assert!(
             named_dir.ends_with("x0x-local"),
             "unexpected named data dir: {}",

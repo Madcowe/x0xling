@@ -89,9 +89,7 @@ fn strings_within_limit(msg: &GossipMessage) -> bool {
             autonomi_addr,
             snack,
             tale_preview,
-        } => {
-            autonomi_addr.len() <= max && snack.len() <= max && tale_preview.len() <= max
-        }
+        } => autonomi_addr.len() <= max && snack.len() <= max && tale_preview.len() <= max,
         MessageKind::HatchAttempt {} | MessageKind::HatchClaimed {} => true,
     };
     kind_ok && msg.id.len() <= max && msg.from_agent.len() <= max
@@ -236,8 +234,18 @@ mod tests {
         assert!(log.insert(first.clone()));
         assert!(!log.insert(first));
         assert_eq!(log.len(), 1);
-        log.insert(GossipMessage::new("b", MessageKind::Lure { bait_text: "x".into() }));
-        log.insert(GossipMessage::new("c", MessageKind::Lure { bait_text: "y".into() }));
+        log.insert(GossipMessage::new(
+            "b",
+            MessageKind::Lure {
+                bait_text: "x".into(),
+            },
+        ));
+        log.insert(GossipMessage::new(
+            "c",
+            MessageKind::Lure {
+                bait_text: "y".into(),
+            },
+        ));
         assert_eq!(log.len(), 2);
         assert!(log.latest_of_kind("hatch_attempt").is_none());
         assert!(log.latest_of_kind("lure").is_some());

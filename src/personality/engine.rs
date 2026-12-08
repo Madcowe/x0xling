@@ -224,7 +224,10 @@ mod tests {
     fn substitutes_known_and_keeps_unknown() {
         let mut vars = HashMap::new();
         vars.insert("name", "sam");
-        assert_eq!(substitute("hi {name}, {missing}", &vars), "hi sam, {missing}");
+        assert_eq!(
+            substitute("hi {name}, {missing}", &vars),
+            "hi sam, {missing}"
+        );
     }
 
     #[test]

@@ -2,6 +2,62 @@
 
 x0phi the wandering zocksling.
 
+## What is x0phi
+
+x0phi is a singleton virtual creature that lives on x0x gossip networks. She
+hops between peers, eats snacks, and leaves jobbies on Autonomi. Multiple
+x0phis emerge naturally in partitioned networks; this is a feature, not a bug.
+
+## Architecture
+
+Two complementary layers:
+
+- **x0x** — ephemeral gossip, partition-local. x0phi exists as a live presence
+  within your reachable peers.
+- **Autonomi** — permanent, global. The jobbie trail is an immutable fossil
+  record of every x0phi across every partition, readable by anyone.
+
+## NMTB (Named Monotonic Tolerant Buffer)
+
+An NMTB is an append-only sequence of immutable slots whose addresses are
+deterministically derived from a base name and a monotonic index. Readers
+discover the structure from the name alone; writers claim the next empty slot.
+Invalid or malicious entries are tolerated — readers validate each slot's
+contents and skip anything that doesn't conform.
+
+NMTB stands for Named Monotonic Tolerant Buffer. Some may notice a phonetic
+kinship with a well-known 1977 assertion about bollocks. This is entirely
+coincidental and we encourage no further investigation.
+
+Properties:
+
+- **Named** — slot addresses are derived from `base_name.index` via `ant-name`
+  deterministic pointer derivation. No out-of-band discovery needed.
+- **Monotonic** — slot indices only increase. Writers append; no slot is
+  overwritten (Autonomi final pointers are immutable).
+- **Tolerant** — any slot may contain invalid data (griefed, corrupted, wrong
+  schema). Readers validate and skip. The structure's integrity comes from its
+  valid entries, not from every slot being correct.
+- **Buffer** — an ordered, indexed sequence. O(log N) frontier discovery via
+  exponential probe + binary search.
+
+x0xling's NMTB uses the base name `x0phi.trail`, so slot `N` lives at
+`x0phi.trail.N`. NMTB reads are free; appending a slot is one paid Autonomi
+pointer write.
+
+## The Trail
+
+Each jobbie links to its parent(s) via `previous_jobbies`.
+
+- Partitioned x0phis produce independent lineages in the same NMTB.
+- When partitions merge, a merge jobbie references multiple parents, creating
+  a DAG.
+- The NMTB is the index; the `previous_jobbies` links are the topology.
+- A jobbie embeds its `slot_number`, binding the global index to the DAG.
+- On the web map, each jobbie is plotted by its Autonomi content address
+  (Morton-folded). DAG edges reveal partition and reunion history; merge edges
+  are dashed.
+
 ## Running on a local testnet
 
 Test the full feed → jobbie → trail flow against a local Autonomi network with
@@ -9,7 +65,9 @@ free test funds before touching mainnet.
 
 ### 1. One-time setup
 
-Requires Rust 1.95+, Python 3.10+, `protoc`, `anvil`, git, and curl.
+Requires Rust 1.95+, Python 3.10+, `protoc`, `anvil`, git, and curl. The `ant`
+CLI must be on `PATH` for chunk operations; `ant-name` is a library dependency
+and needs no separate binary.
 
 ```bash
 mkdir -p ~/autonomi-local
@@ -56,7 +114,16 @@ env -u SECRET_KEY cargo run -- --devnet-manifest ~/.ant-dev/devnet-manifest.json
 ```
 
 You should see a `⚠ devnet mode: ...` banner, a `jobbie born: <64-char address>`,
-and the new jobbie at the head of the trail. No mainnet funds are spent.
+and `nmtb slot: N`. The new jobbie is at the head of the trail. No mainnet funds
+are spent.
+
+To simulate a cold start, delete `state.json` and rediscover all lineages from
+the NMTB alone:
+
+```bash
+rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/x0xling/state.json"
+env -u SECRET_KEY cargo run -- --devnet-manifest ~/.ant-dev/devnet-manifest.json trail --discover
+```
 
 ### 4. Stop the network
 
@@ -80,14 +147,13 @@ rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/x0xling/state.json"
 On macOS the file is `~/Library/Application Support/x0xling/state.json`; on
 Windows it is `%APPDATA%\x0xling\state.json`.
 
-Removing the state file clears the stale Autonomi address and resets
-`jobbie_count` to zero, so the next jobbie starts a new chain with
-`previous_jobbie: null`.
+Removing the state file clears the stale Autonomi address, resets
+`jobbie_count` to zero, and clears the cached NMTB frontier. The next jobbie
+starts a new lineage with `previous_jobbies: []`; NMTB discovery remains
+available via `trail --discover`.
 
 Orphan files under the platform data directory's `x0xling/orphan-jobbies/`
-do not affect the new chain; keep them for possible recovery. A test-specific
-`X0XLING_DATA_DIR` override could give every test run fresh storage
-automatically, but that override is not implemented yet.
+do not affect the new chain; keep them for possible recovery.
 
 ### Notes
 
@@ -96,6 +162,11 @@ automatically, but that override is not implemented yet.
 - When `SECRET_KEY` is unset, x0xling loads the manifest's local test wallet
   (`evm.wallet_private_key`) for the child `ant` process. A user-provided
   `SECRET_KEY` always wins.
+- NMTB features require network connectivity at startup. If the Autonomi
+  connection fails, x0xling logs a warning and falls back to local-only trail
+  tracking; feeds and trails keep working against the local head.
+- Each NMTB-enabled feed costs two paid writes: one chunk upload for the jobbie
+  and one pointer creation for the slot.
 - `feed` requires x0phi to be running interactively; it times out with
   `not_visiting` otherwise.
 - If the portal is closed at upload time, the jobbie is saved under

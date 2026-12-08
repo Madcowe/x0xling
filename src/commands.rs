@@ -37,7 +37,6 @@ pub async fn local_request(
     }
 }
 
-
 pub async fn status(client: &X0xClient, json_output: bool) -> Result<(), String> {
     let mut log = MessageLog::default();
     let mut stream = client
@@ -106,7 +105,12 @@ pub async fn status(client: &X0xClient, json_output: bool) -> Result<(), String>
     Ok(())
 }
 
-pub async fn lure(client: &X0xClient, own_agent_id: &str, bait: &str, json_output: bool) -> Result<(), String> {
+pub async fn lure(
+    client: &X0xClient,
+    own_agent_id: &str,
+    bait: &str,
+    json_output: bool,
+) -> Result<(), String> {
     let message = GossipMessage::new(
         own_agent_id,
         MessageKind::Lure {
@@ -231,7 +235,9 @@ pub async fn feed(
 
 /// Read one message from an existing SSE stream whose kind matches `want`.
 async fn next_matching(
-    stream: &mut std::pin::Pin<Box<dyn futures_util::Stream<Item = crate::net::x0x::SseEvent> + Send>>,
+    stream: &mut std::pin::Pin<
+        Box<dyn futures_util::Stream<Item = crate::net::x0x::SseEvent> + Send>,
+    >,
     timeout: Duration,
     want: impl Fn(&MessageKind) -> bool,
 ) -> Option<MessageKind> {
@@ -264,18 +270,44 @@ fn no_feed_host(json_output: bool) -> Result<(), String> {
 pub async fn trail(
     client: Option<&X0xClient>,
     store: Option<&CliAutStore>,
+    nmtb: Option<&crate::nmtb::NmtbClient>,
     address: Option<String>,
+    discover: bool,
     json_output: bool,
 ) -> Result<(), String> {
     let Some(store) = store else {
-        return trail_error("autonomi_unavailable", "Autonomi is unavailable (ant CLI not found); cannot read the trail.", json_output);
+        return trail_error(
+            "autonomi_unavailable",
+            "Autonomi is unavailable (ant CLI not found); cannot read the trail.",
+            json_output,
+        );
     };
+
+    let mut address = address.filter(|a| !a.trim().is_empty());
+    let mut discovered_heads = None;
+    if (address.is_none() || discover)
+        && let Some(nmtb) = nmtb
+    {
+        if let Ok(heads) = nmtb.discover_trail_heads(store, None).await {
+            discovered_heads = Some(heads.clone());
+            if address.is_none() {
+                address = heads
+                    .into_iter()
+                    .max_by_key(|(slot, _, _)| *slot)
+                    .map(|(_, address, _)| address);
+            }
+        }
+    }
 
     let address = match address {
         Some(addr) => addr,
         None => {
             let Some(client) = client else {
-                return trail_error("no_address", "no address given and x0xd is unavailable to discover one.", json_output);
+                return trail_error(
+                    "no_address",
+                    "no address given and x0xd is unavailable to discover one.",
+                    json_output,
+                );
             };
             let mut log = MessageLog::default();
             if let Ok(mut stream) = client.subscribe_sse(X0XLING_TOPIC).await {
@@ -302,7 +334,11 @@ pub async fn trail(
             }) {
                 Some(addr) => addr,
                 None => {
-                    return trail_error("no_jobbies", "no jobbie address known yet. Pass one: x0xling trail <address>", json_output);
+                    return trail_error(
+                        "no_jobbies",
+                        "no jobbie address known yet. Pass one: x0xling trail <address>",
+                        json_output,
+                    );
                 }
             }
         }
@@ -316,14 +352,35 @@ pub async fn trail(
         let value = serde_json::to_string(&trail).map_err(|e| e.to_string())?;
         println!("{value}");
     } else {
+        if let Some(heads) = &discovered_heads {
+            println!(
+                "NMTB frontier: {} occupied slot(s); {} valid head(s)",
+                heads.len(),
+                distinct_head_count(heads)
+            );
+        }
         print!("{}", crate::jobbie::format_trail_human(&trail));
     }
     Ok(())
 }
 
+fn distinct_head_count(heads: &[(u64, String, crate::jobbie::Jobbie)]) -> usize {
+    let parents: std::collections::HashSet<&str> = heads
+        .iter()
+        .flat_map(|(_, _, jobbie)| jobbie.previous_jobbies.iter().map(String::as_str))
+        .collect();
+    heads
+        .iter()
+        .filter(|(_, address, _)| !parents.contains(address.as_str()))
+        .count()
+}
+
 fn trail_error(code: &str, message: &str, json_output: bool) -> Result<(), String> {
     if json_output {
-        println!("{}", json!({ "ok": false, "error": code, "message": message }));
+        println!(
+            "{}",
+            json!({ "ok": false, "error": code, "message": message })
+        );
         Ok(())
     } else {
         Err(message.to_string())
