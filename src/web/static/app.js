@@ -207,7 +207,7 @@
         warn: !deps.x0xd?.ok && !deps.x0xd?.installed,
       }),
       depRow("Autonomi storage", deps.ant, {
-        actionLabel: "Install",
+        actionLabel: deps.ant?.ok ? "Reinstall" : "Install",
         action: installAnt,
         disabled: !deps.can_install,
         busy: busy === "ant",
