@@ -125,6 +125,14 @@ impl PersonalityEngine {
                 break;
             }
         }
+        // The chain can stop on step count or a dead-end bigram; drop
+        // dangling words so the clause never trails off mid-sentence.
+        while let Some(last) = words.last() {
+            if last.ends_with(['.', '!', '?']) {
+                break;
+            }
+            words.pop();
+        }
         let clause = words.join(" ");
         if clause.is_empty() {
             return clause;
@@ -288,5 +296,21 @@ mod tests {
         }
         let unique: std::collections::HashSet<_> = seen.iter().collect();
         assert!(unique.len() >= 4, "too many repeats: {seen:?}");
+    }
+
+    #[test]
+    fn embellish_drops_words_that_never_reach_a_sentence_end() {
+        // Chain dead-ends after "delta" with no terminal punctuation.
+        let corpus = "[c]\nalpha bravo charlie delta\n---";
+        let mut engine = PersonalityEngine::with_seed(corpus, 1);
+        assert_eq!(engine.embellish("alpha"), "");
+    }
+
+    #[test]
+    fn embellish_keeps_clause_ending_at_sentence_end() {
+        let corpus = "[c]\nalpha bravo. charlie delta\n---";
+        let mut engine = PersonalityEngine::with_seed(corpus, 1);
+        let clause = engine.embellish("alpha");
+        assert!(clause.ends_with('.'), "clause was {clause:?}");
     }
 }
