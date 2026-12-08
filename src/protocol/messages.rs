@@ -4,7 +4,7 @@
 //! `from_agent` stamp. The inner [`MessageKind`] is tagged in snake_case
 //! so payload dumps stay readable on a public topic.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -12,7 +12,17 @@ use uuid::Uuid;
 use crate::protocol::singleton::now_ms;
 
 pub const MESSAGE_LOG_CAPACITY: usize = 500;
-const MAX_GOSSIP_STRING_BYTES: usize = 65_536;
+const MAX_GOSSIP_BYTES: usize = 65_536;
+const MAX_GOSSIP_STRING_BYTES: usize = 4_096;
+const MAX_GOSSIP_FUTURE_SKEW_MS: u64 = 60_000;
+
+pub fn valid_agent_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn valid_address(address: &str) -> bool {
+    valid_agent_id(address)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GossipMessage {
@@ -37,8 +47,16 @@ impl GossipMessage {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_GOSSIP_BYTES {
+            return None;
+        }
         let msg: GossipMessage = serde_json::from_slice(bytes).ok()?;
-        strings_within_limit(&msg).then_some(msg)
+        (strings_within_limit(&msg)
+            && Uuid::parse_str(&msg.id).is_ok()
+            && valid_agent_id(&msg.from_agent)
+            && msg.timestamp_ms <= now_ms().saturating_add(MAX_GOSSIP_FUTURE_SKEW_MS)
+            && now_ms().saturating_sub(msg.timestamp_ms) <= 24 * 60 * 60 * 1000)
+            .then_some(msg)
     }
 
     pub fn kind_name(&self) -> &'static str {
@@ -66,17 +84,17 @@ fn strings_within_limit(msg: &GossipMessage) -> bool {
             visiting_agent,
             ..
         } => {
-            latest_jobbie_addr.as_ref().is_none_or(|s| s.len() <= max)
-                && visiting_agent.as_ref().is_none_or(|s| s.len() <= max)
+            latest_jobbie_addr.as_ref().is_none_or(|s| valid_address(s))
+                && visiting_agent.as_ref().is_none_or(|s| valid_agent_id(s))
         }
-        MessageKind::Arrival { host_agent } => host_agent.len() <= max,
+        MessageKind::Arrival { host_agent } => valid_agent_id(host_agent),
         MessageKind::Departure {
             from_agent,
             to_agent,
             reason,
         } => {
-            from_agent.len() <= max
-                && to_agent.as_ref().is_none_or(|s| s.len() <= max)
+            valid_agent_id(from_agent)
+                && to_agent.as_ref().is_none_or(|s| valid_agent_id(s))
                 && reason.len() <= max
         }
         MessageKind::Lure { bait_text } => bait_text.len() <= max,
@@ -89,10 +107,10 @@ fn strings_within_limit(msg: &GossipMessage) -> bool {
             autonomi_addr,
             snack,
             tale_preview,
-        } => autonomi_addr.len() <= max && snack.len() <= max && tale_preview.len() <= max,
+        } => valid_address(autonomi_addr) && snack.len() <= max && tale_preview.len() <= max,
         MessageKind::HatchAttempt {} | MessageKind::HatchClaimed {} => true,
     };
-    kind_ok && msg.id.len() <= max && msg.from_agent.len() <= max
+    kind_ok
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +158,8 @@ pub enum MessageKind {
 /// Bounded, deduplicating message history.
 pub struct MessageLog {
     messages: VecDeque<GossipMessage>,
+    seen: HashMap<String, usize>,
+    next_sequence: usize,
     capacity: usize,
 }
 
@@ -153,18 +173,24 @@ impl MessageLog {
     pub fn new(capacity: usize) -> Self {
         Self {
             messages: VecDeque::with_capacity(capacity.min(1024)),
+            seen: HashMap::with_capacity(capacity.min(1024)),
+            next_sequence: 0,
             capacity,
         }
     }
 
     /// Insert if unseen. Returns `true` when the message was new.
     pub fn insert(&mut self, message: GossipMessage) -> bool {
-        if self.messages.iter().any(|m| m.id == message.id) {
+        if self.seen.contains_key(&message.id) {
             return false;
         }
-        if self.messages.len() >= self.capacity {
-            self.messages.pop_front();
+        if self.messages.len() >= self.capacity
+            && let Some(oldest) = self.messages.pop_front()
+        {
+            self.seen.remove(&oldest.id);
         }
+        self.seen.insert(message.id.clone(), self.next_sequence);
+        self.next_sequence = self.next_sequence.wrapping_add(1);
         self.messages.push_back(message);
         true
     }
@@ -207,10 +233,10 @@ mod tests {
     #[test]
     fn roundtrip_serialization() {
         let msg = GossipMessage::new(
-            "abc",
+            "a".repeat(64),
             MessageKind::Heartbeat {
                 attention_pct: 42,
-                visiting_agent: Some("abc".into()),
+                visiting_agent: Some("a".repeat(64)),
                 latest_jobbie_addr: None,
                 jobbie_count: 3,
             },
@@ -230,18 +256,18 @@ mod tests {
     #[test]
     fn dedup_and_capacity() {
         let mut log = MessageLog::new(2);
-        let first = GossipMessage::new("a", MessageKind::HatchAttempt {});
+        let first = GossipMessage::new("a".repeat(64), MessageKind::HatchAttempt {});
         assert!(log.insert(first.clone()));
         assert!(!log.insert(first));
         assert_eq!(log.len(), 1);
         log.insert(GossipMessage::new(
-            "b",
+            "b".repeat(64),
             MessageKind::Lure {
                 bait_text: "x".into(),
             },
         ));
         log.insert(GossipMessage::new(
-            "c",
+            "c".repeat(64),
             MessageKind::Lure {
                 bait_text: "y".into(),
             },
@@ -249,5 +275,25 @@ mod tests {
         assert_eq!(log.len(), 2);
         assert!(log.latest_of_kind("hatch_attempt").is_none());
         assert!(log.latest_of_kind("lure").is_some());
+    }
+
+    #[test]
+    fn rejects_invalid_identity_address_and_old_message() {
+        let valid = GossipMessage::new("a".repeat(64), MessageKind::HatchAttempt {});
+        let mut malformed = valid.clone();
+        malformed.from_agent = "forged".into();
+        assert!(GossipMessage::from_bytes(&malformed.to_bytes().unwrap()).is_none());
+
+        let mut malformed = valid.clone();
+        malformed.kind = MessageKind::JobbieBorn {
+            autonomi_addr: "not-an-address".into(),
+            snack: "snack".into(),
+            tale_preview: "tale".into(),
+        };
+        assert!(GossipMessage::from_bytes(&malformed.to_bytes().unwrap()).is_none());
+
+        let mut malformed = valid;
+        malformed.timestamp_ms = 1;
+        assert!(GossipMessage::from_bytes(&malformed.to_bytes().unwrap()).is_none());
     }
 }

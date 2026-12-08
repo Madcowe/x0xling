@@ -25,8 +25,8 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
-        // A broken pre-epoch clock must make heartbeats stale, never immortal.
-        .unwrap_or(u64::MAX)
+        // A pre-epoch clock has no usable network time.
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +119,7 @@ pub fn pick_random_agent(
 pub fn heartbeat_is_stale(last_heartbeat_ms: Option<u64>, now_ms: u64) -> bool {
     match last_heartbeat_ms {
         None => true,
-        Some(ts) => now_ms.saturating_sub(ts) > HOST_TIMEOUT.as_millis() as u64,
+        Some(ts) => ts > now_ms || now_ms - ts > HOST_TIMEOUT.as_millis() as u64,
     }
 }
 
@@ -183,8 +183,7 @@ pub async fn listen_for_life(
             _ = &mut deadline => return None,
             event = futures_util::StreamExt::next(stream) => {
                 let event = event?;
-                let Some(bytes) = event.payload_bytes() else { continue };
-                let Some(msg) = GossipMessage::from_bytes(&bytes) else { continue };
+                let Some(msg) = event.gossip_message() else { continue };
                 match &msg.kind {
                     MessageKind::Heartbeat { .. } => {
                         tracker.observe(&msg);
@@ -215,9 +214,12 @@ pub async fn run_hatch_tiebreak(
     stream: &mut (impl Stream<Item = SseEvent> + Unpin),
 ) -> HatchDecision {
     let attempt = GossipMessage::new(own_agent_id, MessageKind::HatchAttempt {});
-    // infallible: all fields are primitives/strings
-    let attempt_bytes = attempt.to_bytes().unwrap_or_default();
-    let _ = client.publish(X0XLING_TOPIC, &attempt_bytes).await;
+    let Ok(attempt_bytes) = attempt.to_bytes() else {
+        return HatchDecision::Observe;
+    };
+    if client.publish(X0XLING_TOPIC, &attempt_bytes).await.is_err() {
+        return HatchDecision::Observe;
+    }
     log.insert(attempt);
 
     let mut attempts: HashSet<String> = HashSet::new();
@@ -231,8 +233,7 @@ pub async fn run_hatch_tiebreak(
             event = futures_util::StreamExt::next(stream) => {
                 // Without a stream we cannot see competing attempts; never self-elect.
                 let Some(event) = event else { return HatchDecision::Observe };
-                let Some(bytes) = event.payload_bytes() else { continue };
-                let Some(msg) = GossipMessage::from_bytes(&bytes) else { continue };
+                let Some(msg) = event.gossip_message() else { continue };
                 match &msg.kind {
                     MessageKind::HatchAttempt { .. } => {
                         attempts.insert(msg.from_agent.clone());
@@ -301,10 +302,20 @@ pub async fn listen_before_hatch(
         },
         HatchDecision::Host => {
             let claimed = GossipMessage::new(own_agent_id, MessageKind::HatchClaimed {});
-            // infallible: all fields are primitives/strings
-            let claimed_bytes = claimed.to_bytes().unwrap_or_default();
+            let Ok(claimed_bytes) = claimed.to_bytes() else {
+                return HatchOutcome {
+                    decision: HatchDecision::Observe,
+                    host_agent: tracker.host_agent.clone(),
+                    recovered_jobbie_addr: tracker.latest_jobbie_addr.clone(),
+                };
+            };
             if let Err(e) = client.publish(X0XLING_TOPIC, &claimed_bytes).await {
                 eprintln!("warning: failed to announce hatch claim: {e}");
+                return HatchOutcome {
+                    decision: HatchDecision::Observe,
+                    host_agent: tracker.host_agent.clone(),
+                    recovered_jobbie_addr: tracker.latest_jobbie_addr.clone(),
+                };
             }
             log.insert(claimed);
             tracker.host_agent = Some(own_agent_id.to_string());
@@ -421,6 +432,7 @@ mod tests {
         assert!(heartbeat_is_stale(None, 100_000));
         assert!(!heartbeat_is_stale(Some(90_000), 100_000));
         assert!(heartbeat_is_stale(Some(60_000), 100_000));
+        assert!(heartbeat_is_stale(Some(100_001), 100_000));
     }
 
     #[test]

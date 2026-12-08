@@ -271,6 +271,8 @@ fn temp_archive(prefix: &str) -> PathBuf {
     ))
 }
 
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
 async fn download_to(http: &reqwest::Client, url: &str, path: &Path) -> Result<(), String> {
     use futures_util::StreamExt;
     use tokio::io::AsyncWriteExt;
@@ -282,12 +284,24 @@ async fn download_to(http: &reqwest::Client, url: &str, path: &Path) -> Result<(
         .map_err(|e| format!("download failed: {e}"))?
         .error_for_status()
         .map_err(|e| format!("download failed: {e}"))?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_ARCHIVE_BYTES)
+    {
+        return Err("download exceeds the 256 MiB archive limit".to_string());
+    }
+
     let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
     let mut stream = response.bytes_stream();
+    let mut downloaded = 0_u64;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("download interrupted: {e}"))?;
+        downloaded += chunk.len() as u64;
+        if downloaded > MAX_ARCHIVE_BYTES {
+            return Err("download exceeds the 256 MiB archive limit".to_string());
+        }
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -374,8 +388,7 @@ fn extract_zip(archive: &Path, wanted: &[String]) -> Result<Vec<PathBuf>, String
         let dest = dir.join(&name);
         let mut out = std::fs::File::create(&dest)
             .map_err(|e| format!("cannot create {}: {e}", dest.display()))?;
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|e| format!("cannot extract {name}: {e}"))?;
+        std::io::copy(&mut entry, &mut out).map_err(|e| format!("cannot extract {name}: {e}"))?;
         make_executable(&dest)?;
         installed.push(dest);
     }
@@ -536,5 +549,39 @@ mod tests {
     fn install_dir_is_under_home() {
         let dir = install_dir();
         assert!(dir.ends_with(".local/bin"), "unexpected: {}", dir.display());
+    }
+
+    #[tokio::test]
+    async fn download_rejects_oversize_content_length_before_creating_file() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local HTTP server");
+        let address = listener.local_addr().expect("local server address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept download");
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                MAX_ARCHIVE_BYTES + 1
+            );
+            socket
+                .write_all(headers.as_bytes())
+                .await
+                .expect("write oversized response headers");
+        });
+
+        let path = temp_archive("x0xling-download-limit-test");
+        let error = download_to(
+            &reqwest::Client::new(),
+            &format!("http://{address}/archive"),
+            &path,
+        )
+        .await
+        .expect_err("oversized Content-Length must be rejected");
+        server.await.expect("local HTTP server task");
+
+        assert!(error.contains("256 MiB"), "unexpected error: {error}");
+        assert!(!path.exists(), "destination was created before rejection");
     }
 }

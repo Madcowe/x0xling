@@ -136,6 +136,7 @@ impl CliAutStore {
         if let Some(secret_key) = &self.secret_key {
             cmd.env("SECRET_KEY", secret_key);
         }
+        cmd.kill_on_drop(true);
         cmd
     }
 
@@ -193,6 +194,7 @@ impl CliAutStore {
                 String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
+        // `ant file cost --json` is a flat object on ant 0.5.0.
         serde_json::from_str(stdout.trim()).map_err(|e| {
             aut_err(format!(
                 "could not parse ant cost output: {e} (raw: {stdout})"
@@ -211,7 +213,7 @@ impl CliAutStore {
             .arg(path)
             .args(["--public", "--json"])
             .output();
-        let output = tokio::time::timeout(std::time::Duration::from_secs(60), child)
+        let output = tokio::time::timeout(std::time::Duration::from_secs(300), child)
             .await
             .map_err(|_| aut_err("ant file upload timed out"))?
             .map_err(|e| aut_err(format!("failed to run ant file upload: {e}")))?;
@@ -343,6 +345,17 @@ mod tests {
         );
         let raw = r#"{"data":{"public_address":"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"}}"#;
         assert!(parse_upload_address(raw).is_ok());
+    }
+
+    #[test]
+    fn parses_ant_050_cost_schema() {
+        let cost: CostEstimate = serde_json::from_str(
+            r#"{"file_size":26,"chunk_count":3,"storage_cost_atto":"333067535156250000","estimated_gas_cost_wei":"150000000000000","payment_mode":"single","confidence":"priced_sample"}"#,
+        )
+        .unwrap();
+        assert_eq!(cost.chunk_count, Some(3));
+        assert_eq!(cost.storage_cost(), Some("333067535156250000"));
+        assert_eq!(cost.gas_cost(), Some("150000000000000"));
     }
 
     #[test]

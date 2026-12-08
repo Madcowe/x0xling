@@ -83,6 +83,17 @@ pub struct SseEvent {
 }
 
 impl SseEvent {
+    /// Decode and authenticate an application gossip payload. x0x verifies
+    /// the envelope signature; `from_agent` inside the payload is only a claim.
+    pub fn gossip_message(&self) -> Option<crate::protocol::messages::GossipMessage> {
+        if self.data.get("verified").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        let sender = self.sender()?;
+        let message = crate::protocol::messages::GossipMessage::from_bytes(&self.payload_bytes()?)?;
+        (message.from_agent == sender).then_some(message)
+    }
+
     /// For `type: "message"` events: the topic the payload arrived on.
     pub fn topic(&self) -> Option<&str> {
         self.data.get("topic").and_then(Value::as_str)
@@ -223,7 +234,7 @@ impl X0xClient {
         let byte_stream = resp.bytes_stream();
         let state = SseState {
             inner: Box::pin(byte_stream),
-            buffer: String::new(),
+            buffer: Vec::new(),
             topic,
         };
         Ok(Box::pin(futures_util::stream::unfold(
@@ -232,8 +243,11 @@ impl X0xClient {
                 use futures_util::StreamExt;
                 loop {
                     // Drain complete lines already buffered.
-                    while let Some(newline) = state.buffer.find('\n') {
-                        let line: String = state.buffer.drain(..=newline).collect();
+                    while let Some(newline) = state.buffer.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = state.buffer.drain(..=newline).collect();
+                        let Ok(line) = String::from_utf8(line) else {
+                            continue;
+                        };
                         let line = line.trim_end_matches(['\r', '\n']);
                         let topic = state.topic.clone();
                         if let Some(event) = parse_sse_line(line, &topic) {
@@ -242,10 +256,10 @@ impl X0xClient {
                     }
                     match state.inner.next().await {
                         Some(Ok(chunk)) => {
-                            state.buffer.push_str(&String::from_utf8_lossy(&chunk));
+                            state.buffer.extend_from_slice(&chunk);
                             if state.buffer.len() > MAX_SSE_BUFFER {
                                 // Drop oversized data and resync at the next line boundary.
-                                if let Some(pos) = state.buffer.rfind('\n') {
+                                if let Some(pos) = state.buffer.iter().rposition(|b| *b == b'\n') {
                                     state.buffer.drain(..=pos);
                                 } else {
                                     state.buffer.clear();
@@ -285,7 +299,7 @@ impl X0xClient {
 
 struct SseState {
     inner: Pin<Box<dyn Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>,
-    buffer: String,
+    buffer: Vec<u8>,
     topic: String,
 }
 
@@ -320,6 +334,33 @@ fn x0x_data_dir(name: Option<&str>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_unverified_and_spoofed_payload_identity() {
+        let message = crate::protocol::messages::GossipMessage::new(
+            "a".repeat(64),
+            crate::protocol::messages::MessageKind::HatchAttempt {},
+        );
+        let encoded = B64.encode(message.to_bytes().unwrap());
+        let event = parse_sse_line(
+            &format!(
+                r#"data: {{"type":"message","data":{{"topic":"x0xling","payload":"{encoded}","sender":"{}","verified":true}}}}"#,
+                "b".repeat(64)
+            ),
+            "x0xling",
+        )
+        .unwrap();
+        assert!(event.gossip_message().is_none());
+
+        let event = parse_sse_line(
+            &format!(
+                r#"data: {{"type":"message","data":{{"topic":"x0xling","payload":"{encoded}","sender":"{}","verified":true}}}}"#,
+                "a".repeat(64)
+            ),
+            "x0xling",
+        )
+        .unwrap();
+        assert_eq!(event.gossip_message().unwrap().from_agent, "a".repeat(64));
+    }
 
     #[test]
     fn parses_nested_message_event() {

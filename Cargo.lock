@@ -8301,6 +8301,7 @@ dependencies = [
  "crossterm",
  "dirs 7.0.0",
  "flate2",
+ "fs2",
  "futures-util",
  "hex",
  "hostname",

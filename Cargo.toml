@@ -48,6 +48,7 @@ flate2 = "1"
 tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 zeroize = "1"
+fs2 = "0.4"
 
 [dev-dependencies]
 ant-core = { version = "0.15.0", features = ["devnet"] }

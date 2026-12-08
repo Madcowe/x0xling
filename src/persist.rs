@@ -40,13 +40,26 @@ impl SavedState {
     pub fn save(&self) -> std::io::Result<()> {
         let dir = data_dir();
         std::fs::create_dir_all(&dir)?;
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let path = state_path();
-        let tmp = dir.join(format!(".state-{}.json.tmp", uuid::Uuid::new_v4()));
-        std::fs::write(&tmp, &json)?;
-        std::fs::rename(&tmp, &path)?;
-        Ok(())
+        let lock_path = dir.join(".state.lock");
+        let lock = std::fs::File::create(lock_path)?;
+        fs2::FileExt::lock_exclusive(&lock)?;
+        let result = (|| {
+            let mut merged = self.clone();
+            if let Some(existing) = Self::load()
+                && existing.jobbie_count > merged.jobbie_count
+            {
+                merged.latest_jobbie_addr = existing.latest_jobbie_addr;
+                merged.jobbie_count = existing.jobbie_count;
+            }
+            let json = serde_json::to_string_pretty(&merged)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let tmp = dir.join(format!(".state-{}.json.tmp", uuid::Uuid::new_v4()));
+            std::fs::write(&tmp, &json)?;
+            std::fs::rename(&tmp, &path)
+        })();
+        let _ = fs2::FileExt::unlock(&lock);
+        result
     }
 }
 

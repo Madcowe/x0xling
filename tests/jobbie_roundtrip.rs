@@ -87,7 +87,7 @@ async fn jobbie_roundtrip_and_trail() {
         1,
         None,
     );
-    let first_json = first.to_pretty_json();
+    let first_json = first.to_pretty_json().expect("serialize first");
     let first_addr = store
         .upload_public(first_json.as_bytes())
         .await
@@ -111,7 +111,7 @@ async fn jobbie_roundtrip_and_trail() {
         Some(1),
     );
     let second_addr = store
-        .upload_public(second.to_pretty_json().as_bytes())
+        .upload_public(second.to_pretty_json().expect("serialize second").as_bytes())
         .await
         .expect("upload second jobbie");
 

@@ -101,7 +101,7 @@ async fn nmtb_tolerates_non_jobbies() {
     // Slot 0 — valid jobbie (control).
     let zero = jobbie(0, "slot zero ok");
     let zero_addr = store
-        .upload_public(zero.to_pretty_json().as_bytes())
+        .upload_public(zero.to_pretty_json().expect("serialize").as_bytes())
         .await
         .expect("upload slot 0 jobbie");
     nmtb.register_slot(&slot_name(0), &zero_addr)
@@ -129,7 +129,7 @@ async fn nmtb_tolerates_non_jobbies() {
     // Slot 3 — valid Jobbie JSON with mismatched slot_number.
     let wrong = jobbie(999, "wrong slot number");
     let wrong_addr = store
-        .upload_public(wrong.to_pretty_json().as_bytes())
+        .upload_public(wrong.to_pretty_json().expect("serialize").as_bytes())
         .await
         .expect("upload wrong-slot jobbie");
     nmtb.register_slot(&slot_name(3), &wrong_addr)
@@ -153,7 +153,7 @@ async fn nmtb_tolerates_non_jobbies() {
     // Slot 6 — valid jobbie (control).
     let six = jobbie(6, "slot six ok");
     let six_addr = store
-        .upload_public(six.to_pretty_json().as_bytes())
+        .upload_public(six.to_pretty_json().expect("serialize").as_bytes())
         .await
         .expect("upload slot 6 jobbie");
     nmtb.register_slot(&slot_name(6), &six_addr)

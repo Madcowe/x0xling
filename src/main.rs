@@ -11,7 +11,10 @@ use x0xling::personality::telemetry::MachineAura;
 use x0xling::state::xophi::Xophi;
 
 #[derive(Parser)]
-#[command(name = "x0xling", about = "x0phi the wandering zocksling — runs the GUI dashboard by default")]
+#[command(
+    name = "x0xling",
+    about = "x0phi the wandering zocksling — runs the GUI dashboard by default"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -166,6 +169,16 @@ async fn try_full_boot(cli: &Cli) -> Result<InteractiveConfig, String> {
     Ok(build_interactive(preflight).await)
 }
 
+fn exit_with_error(error: impl std::fmt::Display, json_output: bool) -> ! {
+    let error = error.to_string();
+    if json_output {
+        println!("{}", serde_json::json!({ "ok": false, "error": error }));
+    } else {
+        eprintln!("{error}");
+    }
+    std::process::exit(1);
+}
+
 #[tokio::main]
 async fn main() {
     let mut cli = Cli::parse();
@@ -181,15 +194,17 @@ async fn main() {
     if let Commands::Gui { port } = &command {
         let port = *port;
         let result = match try_full_boot(&cli).await {
-            Ok(config) => x0xling::web::run(x0xling::web::WebConfig {
-                interactive: config,
-                port,
-                x0x_name: cli.x0x_name.clone(),
-                network: x0xling::net::autonomi::NetworkConfig {
-                    devnet_manifest: cli.devnet_manifest.clone(),
-                },
-            })
-            .await,
+            Ok(config) => {
+                x0xling::web::run(x0xling::web::WebConfig {
+                    interactive: config,
+                    port,
+                    x0x_name: cli.x0x_name.clone(),
+                    network: x0xling::net::autonomi::NetworkConfig {
+                        devnet_manifest: cli.devnet_manifest.clone(),
+                    },
+                })
+                .await
+            }
             Err(_) => {
                 x0xling::web::run_setup(x0xling::web::WebSetupConfig {
                     port,
@@ -200,18 +215,14 @@ async fn main() {
             }
         };
         if let Err(e) = result {
-            eprintln!("{e}");
-            std::process::exit(1);
+            exit_with_error(&e, json);
         }
         return;
     }
 
     let preflight = match preflight(&cli).await {
         Ok(preflight) => preflight,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
+        Err(e) => exit_with_error(&e, json),
     };
 
     let result = match command {
@@ -245,7 +256,6 @@ async fn main() {
     };
 
     if let Err(e) = result {
-        eprintln!("{e}");
-        std::process::exit(1);
+        exit_with_error(&e, json);
     }
 }

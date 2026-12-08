@@ -19,8 +19,9 @@ use ant_protocol::evm::ProofOfPayment;
 use ant_protocol::payment::{PaymentProof, serialize_single_node_proof};
 use zeroize::Zeroizing;
 
-use crate::jobbie::Jobbie;
+use crate::jobbie::{Jobbie, parse_jobbie};
 use crate::net::autonomi::AutStore;
+use crate::protocol::messages::valid_address;
 
 pub const NMTB_BASE_NAME: &str = "x0phi.trail";
 const FINALITY_POLLS: usize = 10;
@@ -56,7 +57,7 @@ impl NmtbClient {
         .map_err(|e| e.to_string())?;
         // `plan_local` extracts the devnet manifest wallet; `plan_live`
         // carries the env key. Reads stay free when no wallet exists.
-        let need_wallet = plan.wallet_key.is_some();
+        let need_wallet = devnet_manifest.is_some() || plan.wallet_key.is_some();
         let client = tokio::time::timeout(
             std::time::Duration::from_secs(20),
             connect(&mut plan, need_wallet),
@@ -161,7 +162,7 @@ impl NmtbClient {
             match classify(&finality, Some(&expected)) {
                 Classification::Registered => return Ok(()),
                 Classification::Contested | Classification::FrontRun => {
-                    return Err("slot registration was contested".to_string());
+                    return Err(format!("{SLOT_TAKEN}: registration was contested"));
                 }
                 Classification::Pending | Classification::NotSubmitted => {}
             }
@@ -253,7 +254,7 @@ impl NmtbClient {
                 Ok(bytes) => bytes,
                 Err(_) => continue,
             };
-            let jobbie: Jobbie = match serde_json::from_slice(&bytes) {
+            let jobbie = match parse_jobbie(&bytes) {
                 Ok(jobbie) => jobbie,
                 Err(_) => continue,
             };
@@ -264,6 +265,31 @@ impl NmtbClient {
         }
         Ok(heads)
     }
+}
+
+/// Recover a validated head for startup. Invalid or unreachable pointers
+/// never override a good saved link; a cold start can recover from NMTB.
+pub async fn recover_jobbie_head(
+    store: Option<&dyn AutStore>,
+    nmtb: Option<&NmtbClient>,
+    frontier_hint: Option<u64>,
+    saved_addr: Option<String>,
+) -> Option<String> {
+    if let Some(address) = saved_addr.filter(|addr| valid_address(addr))
+        && let Some(store) = store
+        && store
+            .download(&address)
+            .await
+            .is_ok_and(|bytes| parse_jobbie(&bytes).is_ok())
+    {
+        return Some(address);
+    }
+    let (store, nmtb) = (store?, nmtb?);
+    let heads = nmtb.discover_trail_heads(store, frontier_hint).await.ok()?;
+    heads
+        .into_iter()
+        .max_by_key(|(slot, _, _)| *slot)
+        .map(|(_, address, _)| address)
 }
 
 pub fn slot_name(index: u64) -> String {

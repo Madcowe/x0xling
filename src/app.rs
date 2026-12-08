@@ -22,7 +22,7 @@ use crate::jobbie::{self, JobbieOutcome};
 use crate::net::autonomi::{AutStore, CliAutStore};
 use crate::net::x0x::{LOCAL_CMD_TOPIC, LOCAL_RESP_TOPIC, X0XLING_TOPIC, X0xClient};
 use crate::persist::SavedState;
-use crate::protocol::messages::{GossipMessage, MessageKind, MessageLog};
+use crate::protocol::messages::{GossipMessage, MessageKind, MessageLog, valid_address};
 use crate::protocol::singleton::{
     HatchDecision, HostTracker, heartbeat_is_stale, listen_before_hatch, now_ms,
 };
@@ -218,19 +218,9 @@ impl AppCore {
         let saved_addr = saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone());
         let saved_count = saved.as_ref().map(|s| s.jobbie_count).unwrap_or(0);
         let saved_frontier = saved.as_ref().and_then(|s| s.nmtb_frontier);
-
-        let outcome = listen_before_hatch(
-            &client,
-            &own_agent_id,
-            &mut message_log,
-            &mut tracker,
-            saved_addr,
-        )
-        .await;
-        if let Some(addr) = outcome.recovered_jobbie_addr.clone() {
-            xophi.latest_jobbie_addr = Some(addr);
-        }
-        xophi.jobbie_count = xophi.jobbie_count.max(saved_count);
+        let outcome =
+            listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved_addr)
+                .await;
 
         let hosting = outcome.decision == HatchDecision::Host;
         let mut boot_lines = Vec::new();
@@ -290,7 +280,7 @@ impl AppCore {
             (guard.client.clone(), guard.own_agent_id.clone())
         };
 
-        {
+        for topic in [X0XLING_TOPIC, LOCAL_CMD_TOPIC] {
             let app = app.clone();
             let client = client.clone();
             tokio::spawn(async move {
@@ -298,39 +288,17 @@ impl AppCore {
                     if app.lock().await.quit {
                         break;
                     }
-                    if let Ok(mut stream) = client.subscribe_sse(X0XLING_TOPIC).await {
+                    if let Ok(mut stream) = client.subscribe_sse(topic).await {
                         while let Some(event) = futures_util::StreamExt::next(&mut stream).await {
-                            let Some(bytes) = event.payload_bytes() else {
+                            let Some(message) = event.gossip_message() else {
                                 continue;
                             };
-                            let Some(message) = GossipMessage::from_bytes(&bytes) else {
-                                continue;
-                            };
-                            app.lock().await.handle_gossip(message).await;
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            });
-        }
-
-        {
-            let app = app.clone();
-            let client = client.clone();
-            tokio::spawn(async move {
-                loop {
-                    if app.lock().await.quit {
-                        break;
-                    }
-                    if let Ok(mut stream) = client.subscribe_sse(LOCAL_CMD_TOPIC).await {
-                        while let Some(event) = futures_util::StreamExt::next(&mut stream).await {
-                            let Some(bytes) = event.payload_bytes() else {
-                                continue;
-                            };
-                            let Some(message) = GossipMessage::from_bytes(&bytes) else {
-                                continue;
-                            };
-                            app.lock().await.handle_local_command(message).await;
+                            let mut guard = app.lock().await;
+                            if topic == LOCAL_CMD_TOPIC {
+                                guard.handle_local_command(message).await;
+                            } else {
+                                guard.handle_gossip(message).await;
+                            }
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -394,8 +362,8 @@ impl AppCore {
 
                 let stale = !guard.hosting
                     && !guard.recovering
-                    && guard.tracker.host_agent.is_some()
-                    && heartbeat_is_stale(guard.last_heartbeat_seen, now_ms());
+                    && (guard.tracker.host_agent.is_none()
+                        || heartbeat_is_stale(guard.last_heartbeat_seen, now_ms()));
                 if stale {
                     guard.recovering = true;
                     let app = app.clone();
@@ -425,17 +393,27 @@ impl AppCore {
 
     pub fn publish(&self, message: &GossipMessage) {
         let client = self.client.clone();
-        let bytes = message.to_bytes().unwrap_or_default();
+        let Ok(bytes) = message.to_bytes() else {
+            eprintln!("warning: gossip serialization failed");
+            return;
+        };
         tokio::spawn(async move {
-            let _ = client.publish(X0XLING_TOPIC, &bytes).await;
+            if let Err(e) = client.publish(X0XLING_TOPIC, &bytes).await {
+                eprintln!("warning: gossip publish failed: {e}");
+            }
         });
     }
 
     pub fn publish_local(&self, message: &GossipMessage) {
         let client = self.client.clone();
-        let bytes = message.to_bytes().unwrap_or_default();
+        let Ok(bytes) = message.to_bytes() else {
+            eprintln!("warning: local response serialization failed");
+            return;
+        };
         tokio::spawn(async move {
-            let _ = client.publish(LOCAL_RESP_TOPIC, &bytes).await;
+            if let Err(e) = client.publish(LOCAL_RESP_TOPIC, &bytes).await {
+                eprintln!("warning: local response publish failed: {e}");
+            }
         });
     }
 
@@ -448,19 +426,14 @@ impl AppCore {
     }
 
     pub fn save_state(&self) {
-        let mut state = SavedState {
+        let state = SavedState {
             latest_jobbie_addr: self.xophi.latest_jobbie_addr.clone(),
             jobbie_count: self.xophi.jobbie_count,
             nmtb_frontier: self.nmtb_frontier,
         };
-        // Don't regress the persisted head if another process wrote a newer one.
-        if let Some(existing) = SavedState::load() {
-            if existing.jobbie_count > state.jobbie_count {
-                state.latest_jobbie_addr = existing.latest_jobbie_addr;
-                state.jobbie_count = existing.jobbie_count;
-            }
+        if let Err(e) = state.save() {
+            eprintln!("warning: could not persist trail state: {e}");
         }
-        let _ = state.save();
     }
 
     pub async fn handle_gossip(&mut self, message: GossipMessage) {
@@ -469,11 +442,20 @@ impl AppCore {
         }
         match &message.kind {
             MessageKind::Heartbeat { .. } => {
+                if (self.hosting && message.from_agent != self.own_agent_id)
+                    || self.tracker.host_agent.as_ref().is_some_and(|host| {
+                        host != &message.from_agent && host != &self.own_agent_id
+                    })
+                {
+                    return;
+                }
                 self.tracker.observe(&message);
                 self.last_heartbeat_seen = Some(now_ms());
                 // Catch up if we missed a JobbieBorn.
                 if !self.hosting && self.tracker.jobbie_count > self.xophi.jobbie_count {
-                    if let Some(addr) = self.tracker.latest_jobbie_addr.clone() {
+                    if let Some(addr) = self.tracker.latest_jobbie_addr.clone()
+                        && valid_address(&addr)
+                    {
                         self.xophi.latest_jobbie_addr = Some(addr);
                         self.xophi.jobbie_count = self.tracker.jobbie_count;
                         self.save_state();
@@ -496,6 +478,9 @@ impl AppCore {
                 }
             }
             MessageKind::Arrival { host_agent } => {
+                if self.tracker.host_agent.as_ref() != Some(&message.from_agent) {
+                    return;
+                }
                 if host_agent == &self.own_agent_id && !self.hosting {
                     // Adopt the departing host's trail head so we continue the
                     // same chain rather than forking from our stale boot head.
@@ -511,14 +496,30 @@ impl AppCore {
                     self.save_state();
                 }
             }
-            MessageKind::Departure { .. } => {
-                if self.hosting {
+            MessageKind::Departure {
+                from_agent,
+                to_agent,
+                ..
+            } => {
+                if self.tracker.host_agent.as_ref() != Some(from_agent)
+                    || from_agent != &message.from_agent
+                {
+                    return;
+                }
+                if to_agent.as_ref() != Some(&self.own_agent_id) {
+                    self.tracker.clear();
+                    self.last_heartbeat_seen = Some(now_ms());
+                }
+                if self.hosting && from_agent == &self.own_agent_id {
                     self.hosting = false;
                     self.xophi.state = XophiState::Unhatched;
                     self.say("~ x0phi has left this peer.");
                 }
             }
             MessageKind::HatchClaimed { .. } => {
+                if self.tracker.host_agent.as_ref() != Some(&message.from_agent) {
+                    return;
+                }
                 if self.hosting && message.from_agent != self.own_agent_id {
                     self.hosting = false;
                     self.xophi.state = XophiState::Unhatched;
@@ -529,17 +530,18 @@ impl AppCore {
                 autonomi_addr,
                 snack: _,
                 tale_preview: _,
-            } => {
-                if !self.hosting {
-                    self.xophi.latest_jobbie_addr = Some(autonomi_addr.clone());
-                    self.xophi.jobbie_count = self.xophi.jobbie_count.saturating_add(1);
-                    self.save_state();
-                    self.notify_change();
-                }
+            } if !self.hosting
+                && self.tracker.host_agent.as_ref() == Some(&message.from_agent)
+                && valid_address(autonomi_addr) =>
+            {
+                self.xophi.latest_jobbie_addr = Some(autonomi_addr.clone());
+                self.xophi.jobbie_count = self.xophi.jobbie_count.saturating_add(1);
+                self.save_state();
+                self.notify_change();
                 self.say(format!(
                     "~ new jobbie from {}: {}",
                     short_id(&message.from_agent),
-                    &autonomi_addr[..autonomi_addr.len().min(12)],
+                    short_id(autonomi_addr),
                 ));
             }
             MessageKind::Chat { text } => {

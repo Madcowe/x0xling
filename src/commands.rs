@@ -20,19 +20,21 @@ pub async fn local_request(
     timeout: Duration,
 ) -> Option<GossipMessage> {
     let mut stream = client.subscribe_sse(LOCAL_RESP_TOPIC).await.ok()?;
-    // infallible: all fields are primitives/strings
-    client
-        .publish(LOCAL_CMD_TOPIC, &request.to_bytes().unwrap_or_default())
-        .await
-        .ok()?;
+    let bytes = request.to_bytes().ok()?;
+    client.publish(LOCAL_CMD_TOPIC, &bytes).await.ok()?;
     let deadline = tokio::time::sleep(timeout);
     tokio::pin!(deadline);
-    tokio::select! {
-        _ = &mut deadline => None,
-        event = futures_util::StreamExt::next(&mut stream) => {
-            let event = event?;
-            let bytes = event.payload_bytes()?;
-            GossipMessage::from_bytes(&bytes)
+    loop {
+        tokio::select! {
+            _ = &mut deadline => return None,
+            event = futures_util::StreamExt::next(&mut stream) => {
+                let event = event?;
+                if let Some(message) = event.gossip_message()
+                    && matches!(message.kind, MessageKind::ChatReply { .. })
+                {
+                    return Some(message);
+                }
+            }
         }
     }
 }
@@ -50,8 +52,7 @@ pub async fn status(client: &X0xClient, json_output: bool) -> Result<(), String>
             _ = &mut deadline => break,
             event = futures_util::StreamExt::next(&mut stream) => {
                 let Some(event) = event else { break };
-                let Some(bytes) = event.payload_bytes() else { continue };
-                if let Some(msg) = GossipMessage::from_bytes(&bytes) {
+                if let Some(msg) = event.gossip_message() {
                     log.insert(msg);
                 }
             }
@@ -74,6 +75,7 @@ pub async fn status(client: &X0xClient, json_output: bool) -> Result<(), String>
                     println!(
                         "{}",
                         json!({
+                            "ok": true,
                             "hatched": true,
                             "host_agent": host,
                             "attention_pct": attention_pct,
@@ -96,7 +98,10 @@ pub async fn status(client: &X0xClient, json_output: bool) -> Result<(), String>
         }
         None => {
             if json_output {
-                println!("{}", json!({ "hatched": false, "error": "no_heartbeats" }));
+                println!(
+                    "{}",
+                    json!({ "ok": true, "hatched": false, "error": "no_heartbeats" })
+                );
             } else {
                 println!("x0phi is not hatched yet. No heartbeats detected.");
             }
@@ -117,9 +122,9 @@ pub async fn lure(
             bait_text: bait.to_string(),
         },
     );
-    // infallible: all fields are primitives/strings
+    let bytes = message.to_bytes().map_err(|e| e.to_string())?;
     client
-        .publish(X0XLING_TOPIC, &message.to_bytes().unwrap_or_default())
+        .publish(X0XLING_TOPIC, &bytes)
         .await
         .map_err(|e| e.to_string())?;
     if json_output {
@@ -157,8 +162,7 @@ pub async fn chat(
 
 fn no_reply(json_output: bool) -> Result<(), String> {
     if json_output {
-        println!("{}", json!({ "ok": false, "error": "not_visiting" }));
-        Ok(())
+        Err("not_visiting".into())
     } else {
         Err("x0phi isn't here right now.".into())
     }
@@ -182,9 +186,9 @@ pub async fn feed(
             snack: snack.to_string(),
         },
     );
-    // infallible: all fields are primitives/strings
+    let bytes = request.to_bytes().map_err(|e| e.to_string())?;
     client
-        .publish(LOCAL_CMD_TOPIC, &request.to_bytes().unwrap_or_default())
+        .publish(LOCAL_CMD_TOPIC, &bytes)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -248,8 +252,7 @@ async fn next_matching(
             _ = &mut deadline => return None,
             event = futures_util::StreamExt::next(stream) => {
                 let event = event?;
-                let bytes = event.payload_bytes()?;
-                let message = GossipMessage::from_bytes(&bytes)?;
+                let Some(message) = event.gossip_message() else { continue };
                 if want(&message.kind) {
                     return Some(message.kind);
                 }
@@ -260,8 +263,7 @@ async fn next_matching(
 
 fn no_feed_host(json_output: bool) -> Result<(), String> {
     if json_output {
-        println!("{}", json!({ "ok": false, "error": "not_visiting" }));
-        Ok(())
+        Err("not_visiting".into())
     } else {
         Err("x0phi isn't here to feed right now.".into())
     }
@@ -318,8 +320,7 @@ pub async fn trail(
                         _ = &mut deadline => break,
                         event = futures_util::StreamExt::next(&mut stream) => {
                             let Some(event) = event else { break };
-                            let Some(bytes) = event.payload_bytes() else { continue };
-                            if let Some(msg) = GossipMessage::from_bytes(&bytes) {
+                            if let Some(msg) = event.gossip_message() {
                                 log.insert(msg);
                             }
                         }
@@ -349,8 +350,7 @@ pub async fn trail(
         Err(e) => return trail_error("fetch_failed", &e, json_output),
     };
     if json_output {
-        let value = serde_json::to_string(&trail).map_err(|e| e.to_string())?;
-        println!("{value}");
+        println!("{}", json!({ "ok": true, "trail": trail }));
     } else {
         if let Some(heads) = &discovered_heads {
             println!(
@@ -377,11 +377,7 @@ fn distinct_head_count(heads: &[(u64, String, crate::jobbie::Jobbie)]) -> usize 
 
 fn trail_error(code: &str, message: &str, json_output: bool) -> Result<(), String> {
     if json_output {
-        println!(
-            "{}",
-            json!({ "ok": false, "error": code, "message": message })
-        );
-        Ok(())
+        Err(code.to_string())
     } else {
         Err(message.to_string())
     }

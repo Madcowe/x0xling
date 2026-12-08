@@ -9,12 +9,15 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::net::autonomi::{AutStore, CliAutStore};
 use crate::nmtb::NmtbClient;
 use crate::personality::telemetry::MachineAura;
-use crate::protocol::messages::GossipMessage;
+use crate::protocol::messages::{GossipMessage, valid_address};
 use crate::state::xophi::Xophi;
 use std::fmt;
 
 pub const JOBBIE_VERSION: u8 = 2;
 const MAX_TRAIL_DEPTH: usize = 1000;
+const MAX_JOBBIE_BYTES: usize = 1_048_576;
+const MAX_JOBBIE_LINKS: usize = 64;
+const MAX_JOBBIE_STRING_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Jobbie {
@@ -33,6 +36,46 @@ pub struct Jobbie {
     pub jobbie_number: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_number: Option<u64>,
+}
+
+fn validate_jobbie(jobbie: &Jobbie) -> Result<(), String> {
+    if jobbie.version == 0 || jobbie.version > JOBBIE_VERSION {
+        return Err(format!("unsupported jobbie version {}", jobbie.version));
+    }
+    if jobbie.previous_jobbies.len() > MAX_JOBBIE_LINKS {
+        return Err(format!(
+            "too many parent links (maximum {MAX_JOBBIE_LINKS})"
+        ));
+    }
+    if jobbie
+        .previous_jobbies
+        .iter()
+        .any(|addr| !valid_address(addr))
+    {
+        return Err("invalid parent Autonomi address".into());
+    }
+    if [
+        &jobbie.feeder_agent_id,
+        &jobbie.snack,
+        &jobbie.digestion_tale,
+    ]
+    .iter()
+    .any(|s| s.len() > MAX_JOBBIE_STRING_BYTES)
+    {
+        return Err("jobbie string exceeds size limit".into());
+    }
+    chrono::DateTime::parse_from_rfc3339(&jobbie.timestamp)
+        .map_err(|_| "invalid jobbie timestamp".to_string())?;
+    Ok(())
+}
+
+pub fn parse_jobbie(bytes: &[u8]) -> Result<Jobbie, String> {
+    if bytes.len() > MAX_JOBBIE_BYTES {
+        return Err(format!("jobbie exceeds {MAX_JOBBIE_BYTES} bytes"));
+    }
+    let jobbie: Jobbie = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    validate_jobbie(&jobbie)?;
+    Ok(jobbie)
 }
 
 /// Accept v1 (`"previous_jobbie": "addr"` / `null`) and v2
@@ -98,8 +141,8 @@ impl Jobbie {
         }
     }
 
-    pub fn to_pretty_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_default()
+    pub fn to_pretty_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|e| e.to_string())
     }
 }
 
@@ -200,7 +243,10 @@ pub async fn create_and_store_jobbie(
             jobbie_number,
             slot_number,
         );
-        let json = jobbie.to_pretty_json();
+        let json = match jobbie.to_pretty_json() {
+            Ok(json) => json,
+            Err(e) => return orphan_jobbie(xophi, jobbie, &format!("serialization failed: {e}")),
+        };
         let temp_path =
             std::env::temp_dir().join(format!("x0xling-jobbie-{}.json", uuid::Uuid::new_v4()));
         if let Err(e) = tokio::fs::write(&temp_path, &json).await {
@@ -225,37 +271,50 @@ pub async fn create_and_store_jobbie(
                 .register_slot(&crate::nmtb::slot_name(slot), &address)
                 .await
             {
-                Ok(()) => {}
+                Ok(()) => {
+                    return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
+                }
                 Err(e) if e.starts_with("slot already taken") && attempts < 5 => {
                     attempts += 1;
-                    slot_number = Some(slot + 1);
+                    let Some(next) = slot.checked_add(1) else {
+                        return orphan_jobbie(xophi, jobbie, "NMTB slot space exhausted");
+                    };
+                    slot_number = Some(next);
                     continue;
                 }
                 Err(_) => {
-                    // NMTB write failed for a non-contention reason. Keep the
-                    // local trail valid by storing a slot-less copy.
-                    slot_number = None;
-                    continue;
+                    // The immutable jobbie is already public. Return that exact
+                    // link instead of re-uploading a different, slot-less copy.
+                    return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
                 }
             }
         }
 
-        let (mut announcement, celebration) = xophi.record_jobbie(
-            address.clone(),
-            snack,
-            digestion_tale,
-            &xophi.telemetry.jobbie_vars(),
-        );
-        // The announcement's from_agent is filled by the caller, which
-        // owns the local agent identity.
-        announcement.from_agent = String::new();
-        return JobbieOutcome::Stored {
-            jobbie,
-            address,
-            cost,
-            celebration,
-            announcement,
-        };
+        return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
+    }
+}
+
+fn finish_stored(
+    xophi: &mut Xophi,
+    jobbie: Jobbie,
+    address: String,
+    cost: Option<String>,
+    snack: &str,
+    digestion_tale: &str,
+) -> JobbieOutcome {
+    let (mut announcement, celebration) = xophi.record_jobbie(
+        address.clone(),
+        snack,
+        digestion_tale,
+        &xophi.telemetry.jobbie_vars(),
+    );
+    announcement.from_agent = String::new();
+    JobbieOutcome::Stored {
+        jobbie,
+        address,
+        cost,
+        celebration,
+        announcement,
     }
 }
 
@@ -298,6 +357,9 @@ pub async fn fetch_trail(
                 "trail exceeds maximum depth ({MAX_TRAIL_DEPTH}); possible adversarial chain"
             ));
         }
+        if !valid_address(&addr) {
+            return Err(format!("invalid Autonomi address {addr:?}"));
+        }
         if !visited.insert(addr.clone()) {
             continue; // cycle guard
         }
@@ -305,8 +367,11 @@ pub async fn fetch_trail(
             .download(&addr)
             .await
             .map_err(|e| format!("failed to fetch {addr}: {e}"))?;
-        let jobbie: Jobbie = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("jobbie at {addr} is not valid JSON: {e}"))?;
+        let jobbie =
+            parse_jobbie(&bytes).map_err(|e| format!("jobbie at {addr} is invalid: {e}"))?;
+        if visited.len().saturating_add(queue.len()) > MAX_TRAIL_DEPTH {
+            return Err(format!("trail exceeds maximum depth ({MAX_TRAIL_DEPTH})"));
+        }
         queue.extend(jobbie.previous_jobbies.iter().cloned());
         trail.push((addr, jobbie));
     }
@@ -375,12 +440,45 @@ mod tests {
             1,
             Some(42),
         );
-        let raw = jobbie.to_pretty_json();
+        let raw = jobbie.to_pretty_json().unwrap();
         let parsed: Jobbie = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed, jobbie);
         assert_eq!(parsed.version, 2);
         assert!(parsed.previous_jobbies.is_empty());
         assert_eq!(parsed.slot_number, Some(42));
+    }
+
+    #[test]
+    fn rejects_unbounded_parent_lists() {
+        let mut jobbie = Jobbie::new(
+            "feeder",
+            MachineAura::gather(),
+            "snack",
+            "tale",
+            (0..65).map(|_| "a".repeat(64)).collect(),
+            1,
+            None,
+        );
+        jobbie.timestamp = chrono::Utc::now().to_rfc3339();
+        let bytes = serde_json::to_vec(&jobbie).unwrap();
+        assert!(parse_jobbie(&bytes).is_err());
+    }
+
+    #[test]
+    fn validates_recovered_jobbie_json() {
+        let mut jobbie = Jobbie::new(
+            "feeder",
+            MachineAura::gather(),
+            "snack",
+            "tale",
+            vec!["a".repeat(64)],
+            1,
+            None,
+        );
+        jobbie.timestamp = chrono::Utc::now().to_rfc3339();
+        let bytes = serde_json::to_vec(&jobbie).unwrap();
+        assert_eq!(parse_jobbie(&bytes).unwrap(), jobbie);
+        assert!(parse_jobbie(&vec![b'x'; MAX_JOBBIE_BYTES + 1]).is_err());
     }
 
     #[test]
@@ -394,15 +492,14 @@ mod tests {
                 "machine_aura": {aura},
                 "snack": "old snack",
                 "digestion_tale": "old tale",
-                "previous_jobbie": "abc123",
+                "previous_jobbie": "abababababababababababababababababababababababababababababababab",
                 "jobbie_number": 7
             }}"#
         );
-        let parsed: Jobbie = serde_json::from_str(&raw).unwrap();
-        assert_eq!(parsed.previous_jobbies, vec!["abc123".to_string()]);
+        let parsed: Jobbie = parse_jobbie(raw.as_bytes()).unwrap();
+        assert_eq!(parsed.previous_jobbies, vec!["ab".repeat(32)]);
         assert_eq!(parsed.slot_number, None);
-
-        let raw_null = raw.replace("\"abc123\"", "null");
+        let raw_null = raw.replace(&format!("\"{}\"", "ab".repeat(32)), "null");
         let parsed_null: Jobbie = serde_json::from_str(&raw_null).unwrap();
         assert!(parsed_null.previous_jobbies.is_empty());
     }
@@ -433,29 +530,37 @@ mod tests {
                 &self,
                 address: &str,
             ) -> Result<Vec<u8>, crate::net::autonomi::AutError> {
-                let (snack, prev): (&str, Vec<&str>) = match address {
-                    "merge" => ("merge snack", vec!["left", "right"]),
-                    "left" => ("left snack", vec!["root"]),
-                    "right" => ("right snack", vec!["root"]),
-                    "root" => ("root snack", vec![]),
+                let addresses = [
+                    "aa".repeat(32),
+                    "bb".repeat(32),
+                    "cc".repeat(32),
+                    "dd".repeat(32),
+                ];
+                let (snack, prev): (&str, Vec<String>) = match address {
+                    a if a == addresses[0] => ("merge snack", addresses[1..3].to_vec()),
+                    a if a == addresses[1] => ("left snack", addresses[3..].to_vec()),
+                    a if a == addresses[2] => ("right snack", addresses[3..].to_vec()),
+                    a if a == addresses[3] => ("root snack", vec![]),
                     _ => return Err(crate::net::autonomi::AutError("missing".into())),
                 };
-                let jobbie = Jobbie::new(
-                    "f",
-                    MachineAura::gather(),
-                    snack,
-                    "t",
-                    prev.into_iter().map(String::from).collect(),
-                    1,
-                    None,
-                );
-                Ok(jobbie.to_pretty_json().into_bytes())
+                let jobbie = Jobbie::new("f", MachineAura::gather(), snack, "t", prev, 1, None);
+                Ok(jobbie.to_pretty_json().unwrap().into_bytes())
             }
         }
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let trail = runtime.block_on(fetch_trail(&FakeStore, "merge")).unwrap();
+        let trail = runtime
+            .block_on(fetch_trail(&FakeStore, &"aa".repeat(32)))
+            .unwrap();
         let order: Vec<&str> = trail.iter().map(|(addr, _)| addr.as_str()).collect();
-        assert_eq!(order, vec!["merge", "left", "right", "root"]);
+        assert_eq!(
+            order,
+            vec![
+                "aa".repeat(32),
+                "bb".repeat(32),
+                "cc".repeat(32),
+                "dd".repeat(32)
+            ]
+        );
     }
 
     #[test]

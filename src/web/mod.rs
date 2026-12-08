@@ -53,7 +53,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 use tokio::time::{MissedTickBehavior, interval};
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::app::{
     AppCommand, AppCore, CommandResult, InteractiveConfig, fold_hex_to_2d, fold_hex_to_2d_hex,
@@ -96,10 +95,6 @@ pub struct WebSetupConfig {
 }
 
 fn router(state: SharedCore) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
     Router::new()
         .route("/", get(assets::index))
         .route("/static/{*path}", get(assets::static_asset))
@@ -115,7 +110,6 @@ fn router(state: SharedCore) -> Router {
         .route("/api/deps/install-ant", post(api_install_ant))
         .route("/api/deps/start-x0xd", post(api_start_x0xd))
         .route("/api/deps/go-live", post(api_go_live))
-        .layer(cors)
         .with_state(state)
 }
 
@@ -320,10 +314,7 @@ fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
     }
 }
 
-async fn api_trail(
-    State(state): State<SharedCore>,
-    Query(query): Query<TrailQuery>,
-) -> Response {
+async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQuery>) -> Response {
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
@@ -484,7 +475,9 @@ async fn snapshot_value(core: &LiveCore) -> Value {
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<SharedCore>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+    ws.max_message_size(64 * 1024)
+        .max_frame_size(64 * 1024)
+        .on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 async fn handle_command_text(
@@ -501,11 +494,7 @@ async fn handle_command_text(
             };
             match result {
                 Ok(result) => {
-                    send_json(
-                        sink,
-                        json!({ "type": "command_result", "result": result }),
-                    )
-                    .await;
+                    send_json(sink, json!({ "type": "command_result", "result": result })).await;
                 }
                 Err(e) => {
                     send_json(sink, json!({ "type": "error", "message": e })).await;
@@ -563,7 +552,12 @@ async fn handle_socket(socket: WebSocket, state: SharedCore) {
                         }
                     }
                 }
-                notification = notifications.as_mut().expect("live core has notifications").recv() => {
+                notification = async {
+                    match notifications.as_mut() {
+                        Some(receiver) => receiver.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
                     match notification {
                         Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             dirty = true;
