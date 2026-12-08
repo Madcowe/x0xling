@@ -111,8 +111,11 @@
     label.textContent = name;
     const detail = document.createElement("span");
     detail.className = "dep-detail";
-    const detailText = (options.busy && options.busyLabel)
+    const rawVersion = (options.busy && options.busyLabel)
       || (check?.ok ? (check.version || "ready") : check?.error || "not found");
+    const detailText = (options.versionPrefix && check?.ok && check?.version)
+      ? options.versionPrefix + rawVersion
+      : rawVersion;
     detail.textContent = detailText + (options.optional && !check?.ok ? " (optional)" : "");
     main.append(label, detail);
     row.appendChild(main);
@@ -164,6 +167,8 @@
       depRow("Autonomi storage", deps.ant, { warn: true, optional: true }),
       depRow("Wallet", deps.wallet, {
         warn: true,
+        optional: true,
+        versionPrefix: "public address: ",
         link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
       }),
     );
@@ -218,6 +223,7 @@
       depRow("Wallet", deps.wallet, {
         optional: true,
         warn: true,
+        versionPrefix: "public address: ",
         link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
       }),
     );
