@@ -82,6 +82,7 @@ pub struct StateSnapshot {
     pub has_store: bool,
     pub has_wallet: bool,
     pub nmtb_ready: bool,
+    pub nmtb_connecting: bool,
     pub xophi_coords: Option<[f64; 2]>,
     pub latest_jobbie_coords: Option<[f64; 2]>,
     pub xophi_hex_coords: Option<[String; 2]>,
@@ -220,7 +221,6 @@ impl AppCore {
         let mut tracker = HostTracker::default();
         let saved = SavedState::load();
         let saved_addr = saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone());
-        let saved_count = saved.as_ref().map(|s| s.jobbie_count).unwrap_or(0);
         let saved_frontier = saved.as_ref().and_then(|s| s.nmtb_frontier);
         let outcome =
             listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved_addr)
@@ -954,6 +954,7 @@ impl AppCore {
             has_store: self.store.is_some(),
             has_wallet: self.store.is_some() && self.wallet_available,
             nmtb_ready: self.nmtb.get().is_some(),
+            nmtb_connecting: self.nmtb_connecting,
             xophi_coords,
             latest_jobbie_coords,
             xophi_hex_coords,

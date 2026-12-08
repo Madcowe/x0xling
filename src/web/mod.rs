@@ -295,6 +295,8 @@ struct TrailResponse {
     jobbies: Vec<TrailJobbie>,
     xophi: TrailXophi,
     error: Option<String>,
+    /// True when the trail index is still connecting or being searched.
+    checking: bool,
 }
 
 fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
@@ -318,8 +320,12 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
-    let (store, nmtb, mut address, xophi) = {
+    let (store, nmtb, address, nmtb_connecting, explicit_address, xophi) = {
         let guard = core.lock().await;
+        let explicit_address = query
+            .address
+            .as_deref()
+            .is_some_and(|a| !a.trim().is_empty());
         let address = query
             .address
             .filter(|a| !a.trim().is_empty())
@@ -332,6 +338,8 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
             guard.store.clone(),
             guard.nmtb.get().cloned(),
             address,
+            guard.nmtb_connecting,
+            explicit_address,
             TrailXophi {
                 agent_id: host_agent_id,
                 coords: snapshot.xophi_coords,
@@ -340,6 +348,12 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
         )
     };
 
+    // Only an address the user explicitly asked for should surface fetch
+    // errors. Auto-resolved addresses (saved/latest/NMTB-discovered) can be
+    // stale on a fresh live run; a missing jobbie means "no jobbies yet".
+    let mut suppress_fetch_error = !explicit_address;
+    let checking = address.is_none() && nmtb_connecting;
+    let mut address = address;
     if address.is_none()
         && let (Some(nmtb), Some(store)) = (&nmtb, &store)
     {
@@ -349,13 +363,15 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
             .ok()
             .and_then(|heads| heads.into_iter().max_by_key(|(slot, _, _)| *slot))
             .map(|(_, address, _)| address);
+        suppress_fetch_error |= address.is_some();
     }
 
     let Some(address) = address else {
         return Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,
-            error: Some("no jobbie address known yet".into()),
+            error: None,
+            checking,
         })
         .into_response();
     };
@@ -364,6 +380,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
             jobbies: Vec::new(),
             xophi,
             error: Some("Autonomi is unavailable (ant CLI not found)".into()),
+            checking: false,
         })
         .into_response();
     };
@@ -376,12 +393,22 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
                 .collect(),
             xophi,
             error: None,
+            checking: false,
+        })
+        .into_response(),
+        Err(_) if suppress_fetch_error => Json(TrailResponse {
+            // Stale/unfetchable NMTB head: nothing to show, not an error.
+            jobbies: Vec::new(),
+            xophi,
+            error: None,
+            checking: false,
         })
         .into_response(),
         Err(e) => Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,
             error: Some(e),
+            checking: false,
         })
         .into_response(),
     }

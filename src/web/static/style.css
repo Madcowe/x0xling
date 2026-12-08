@@ -264,6 +264,7 @@ h1::before { content: "✦ "; color: var(--accent); }
 .trail-empty, .trail-error { position: absolute; left: 50%; bottom: 1.2rem; transform: translateX(-50%); width: max-content; max-width: 85%; padding: .55rem .8rem; border-radius: 7px; text-align: center; font-size: .75rem; pointer-events: none; }
 .trail-empty { color: var(--muted); background: rgba(26, 26, 46, .9); border: 1px solid var(--border); }
 .trail-error { color: var(--error); background: rgba(50, 20, 30, .95); border: 1px solid rgba(255, 82, 82, .35); }
+.trail-error[hidden], .trail-empty[hidden] { display: none; }
 .trail-legend { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; padding: .55rem .8rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .68rem; }
 .legend-dot { display: inline-block; width: .55rem; height: .55rem; margin-right: .3rem; border-radius: 50%; }
 .legend-dot.oldest { background: var(--accent); }

@@ -14,8 +14,9 @@
     trailAddress: null,
     trailLoaded: false,
     trailLoading: false,
+    nmtbReady: false,
+    nmtbConnecting: false,
     cost: null,
-    feedPending: false,
     pendingSnack: null,
     deps: null,
     setupBusy: false,
@@ -488,8 +489,18 @@
       if (latest && !elements.trailView.hidden) {
         loadTrail(false);
       } else if (!latest && state.trailMap) {
-        state.trailMap.setData({ jobbies: [], xophi: { agent_id: "", coords: snapshot.xophi_coords }, error: null });
+        const checking = Boolean(snapshot.nmtb_connecting);
+        state.trailMap.setData({ jobbies: [], xophi: { agent_id: "", coords: snapshot.xophi_coords }, error: null, checking });
       }
+    }
+    const nmtbReady = Boolean(snapshot.nmtb_ready);
+    const nmtbConnecting = Boolean(snapshot.nmtb_connecting);
+    if (nmtbReady !== state.nmtbReady || nmtbConnecting !== state.nmtbConnecting) {
+      state.nmtbReady = nmtbReady;
+      state.nmtbConnecting = nmtbConnecting;
+      // Trail index state changed: re-run discovery even with no local address.
+      if (!state.trailAddress) state.trailLoaded = false;
+      if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
     }
     if (snapshot.xophi_coords && state.trailMap && !state.trailLoaded) {
       state.trailMap.data.xophi = { agent_id: "", coords: snapshot.xophi_coords };
@@ -622,8 +633,9 @@
     state.trailLoading = true;
     elements.trailRefresh.disabled = true;
     try {
-      const params = state.trailAddress ? `?address=${encodeURIComponent(state.trailAddress)}` : "";
-      const response = await fetch(`/api/trail${params}`, { cache: "no-store" });
+      // Let the server resolve saved/NMTB auto-addresses so a stale address
+      // renders as "no jobbies yet" rather than a fetch error.
+      const response = await fetch(`/api/trail`, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (state.snapshot?.xophi_coords) {
@@ -637,6 +649,7 @@
         jobbies: [],
         xophi: { agent_id: "", coords: state.snapshot?.xophi_coords || null },
         error: `Trail unavailable: ${error.message}`,
+        checking: false,
       });
     } finally {
       state.trailLoading = false;

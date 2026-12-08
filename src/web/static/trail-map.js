@@ -51,6 +51,7 @@
     this.tooltip = options.tooltip;
     this.coords = options.coords || null;
     this.empty = options.empty;
+    this.emptyText = this.empty.textContent;
     this.error = options.error;
     this.center = { x: 0.5, y: 0.5 };
     this.zoom = 1;
@@ -228,6 +229,7 @@
       jobbies: incoming,
       xophi: data?.xophi || null,
       error: data?.error || null,
+      checking: Boolean(data?.checking),
     };
     this.addresses = new Set(incoming.map((jobbie) => jobbie.address));
     this.render(oldAddresses);
@@ -452,6 +454,9 @@
 
     const hasJobs = jobbies.length > 0;
     this.empty.hidden = hasJobs;
+    this.empty.textContent = !hasJobs && this.data.checking
+      ? "Checking the trail index for jobbies…"
+      : this.emptyText;
     this.error.hidden = !this.data.error;
     this.error.textContent = this.data.error || "";
   };
