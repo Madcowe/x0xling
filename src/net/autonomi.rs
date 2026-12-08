@@ -30,16 +30,28 @@ fn aut_err(msg: impl Into<String>) -> AutError {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CostEstimate {
-    #[serde(default)]
-    pub storage_cost: Option<String>,
-    #[serde(default)]
-    pub gas_cost: Option<String>,
+    /// Raw attoANT storage cost (field name from `ant file cost --json`).
+    #[serde(default, alias = "storage_cost")]
+    pub storage_cost_atto: Option<String>,
+    /// Raw wei gas cost (field name from `ant file cost --json`).
+    #[serde(default, alias = "gas_cost")]
+    pub estimated_gas_cost_wei: Option<String>,
+    /// Pre-formatted total if the CLI provides one.
     #[serde(default)]
     pub total_cost: Option<String>,
     #[serde(default)]
     pub chunk_count: Option<u64>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl CostEstimate {
+    pub fn storage_cost(&self) -> Option<&str> {
+        self.storage_cost_atto.as_deref()
+    }
+    pub fn gas_cost(&self) -> Option<&str> {
+        self.estimated_gas_cost_wei.as_deref()
+    }
 }
 
 impl std::fmt::Display for CostEstimate {
@@ -50,8 +62,8 @@ impl std::fmt::Display for CostEstimate {
             write!(
                 f,
                 "storage {} + gas {}",
-                self.storage_cost.as_deref().unwrap_or("?"),
-                self.gas_cost.as_deref().unwrap_or("?")
+                self.storage_cost().unwrap_or("?"),
+                self.gas_cost().unwrap_or("?")
             )
         }
     }
@@ -170,7 +182,7 @@ impl CliAutStore {
             .arg(path)
             .arg("--json")
             .output();
-        let output = tokio::time::timeout(std::time::Duration::from_secs(20), child)
+        let output = tokio::time::timeout(std::time::Duration::from_secs(60), child)
             .await
             .map_err(|_| aut_err("ant file cost timed out"))?
             .map_err(|e| aut_err(format!("failed to run ant file cost: {e}")))?;

@@ -111,11 +111,8 @@
     label.textContent = name;
     const detail = document.createElement("span");
     detail.className = "dep-detail";
-    const rawVersion = (options.busy && options.busyLabel)
+    const detailText = (options.busy && options.busyLabel)
       || (check?.ok ? (check.version || "ready") : check?.error || "not found");
-    const detailText = (options.versionPrefix && check?.ok && check?.version)
-      ? options.versionPrefix + rawVersion
-      : rawVersion;
     detail.textContent = detailText + (options.optional && !check?.ok ? " (optional)" : "");
     main.append(label, detail);
     row.appendChild(main);
@@ -165,10 +162,9 @@
       depRow("x0x network", deps.x0x_cli),
       depRow("x0x daemon", deps.x0xd, { warn: true }),
       depRow("Autonomi storage", deps.ant, { warn: true, optional: true }),
-      depRow("Wallet", deps.wallet, {
+      depRow("Wallet", { ...deps.wallet, version: deps.wallet?.ok ? "configured" : null }, {
         warn: true,
         optional: true,
-        versionPrefix: "public address: ",
         link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
       }),
     );
@@ -220,10 +216,9 @@
         optional: true,
         warn: true,
       }),
-      depRow("Wallet", deps.wallet, {
+      depRow("Wallet", { ...deps.wallet, version: deps.wallet?.ok ? "configured" : null }, {
         optional: true,
         warn: true,
-        versionPrefix: "public address: ",
         link: "https://docs.autonomi.com/developers/guides/prepare-a-wallet-for-uploads",
       }),
     );
@@ -582,6 +577,20 @@
     }
   }
 
+  function formatAttoAnt(raw) {
+    if (!raw) return "?";
+    // atto-ANT: 1 ANT = 10^18 atto-ANT
+    const val = Number(BigInt(raw) * 10000n / (10n ** 18n)) / 10000;
+    return val < 0.0001 ? "<0.0001" : val.toFixed(4);
+  }
+
+  function formatWei(raw) {
+    if (!raw) return "?";
+    // wei: 1 ETH = 10^18 wei; show in ETH
+    const val = Number(BigInt(raw) * 10000n / (10n ** 18n)) / 10000;
+    return val < 0.0001 ? "<0.0001" : val.toFixed(4);
+  }
+
   function renderCost() {
     const cost = state.cost;
     if (!cost || cost.available === false) {
@@ -589,9 +598,11 @@
       elements.costText.className = "cost-error";
       return;
     }
-    const ant = cost.estimated_ant || cost.total_cost || cost.storage_cost || "?";
-    const gas = cost.estimated_gas || cost.gas_cost || "network fee";
-    elements.costText.textContent = `Est. cost: ${ant} ANT + ${gas} gas`;
+    const rawAnt = cost.estimated_ant || cost.total_cost || cost.storage_cost || null;
+    const rawGas = cost.estimated_gas || cost.gas_cost || null;
+    const ant = formatAttoAnt(rawAnt);
+    const gas = formatWei(rawGas);
+    elements.costText.textContent = `Est. cost: ${ant} ANT + ${gas} ETH gas`;
     elements.costText.title = cost.note || "";
     elements.costText.className = "cost-ready";
   }

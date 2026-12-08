@@ -432,11 +432,11 @@ async fn cost_estimate(state: &SharedCore) -> Value {
     match result {
         Ok(cost) => json!({
             "available": true,
-            "storage_cost": cost.storage_cost,
-            "gas_cost": cost.gas_cost,
+            "storage_cost": cost.storage_cost(),
+            "gas_cost": cost.gas_cost(),
             "total_cost": cost.total_cost,
-            "estimated_ant": cost.total_cost.clone().or(cost.storage_cost.clone()),
-            "estimated_gas": cost.gas_cost,
+            "estimated_ant": cost.total_cost.clone().or_else(|| cost.storage_cost().map(str::to_owned)),
+            "estimated_gas": cost.gas_cost(),
             "chunk_count": cost.chunk_count,
             "note": "Estimated for a representative ~2KB jobbie; final cost depends on tale and machine aura.",
         }),
