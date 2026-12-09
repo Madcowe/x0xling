@@ -326,17 +326,29 @@ async fn find_pointer(
     {
         return cached;
     }
-    let mut pointer = None;
-    if let Some(frontier) = frontier.filter(|frontier| *frontier > 0) {
-        if let Ok(slots) = nmtb.read_slots(0..frontier).await {
-            if let Some((slot, _)) = slots
-                .into_iter()
-                .find(|(_, target)| target == content_address)
-            {
-                pointer = crate::nmtb::pointer_address_for_slot(slot)
-                    .ok()
-                    .map(pointer_chunk);
+    let frontier = match frontier.filter(|frontier| *frontier > 0) {
+        Some(frontier) => frontier,
+        None => match nmtb.find_frontier(None).await {
+            Ok(frontier) if frontier > 0 => frontier,
+            _ => {
+                state
+                    .pointer_cache
+                    .lock()
+                    .await
+                    .insert(content_address.to_string(), None);
+                return None;
             }
+        },
+    };
+    let mut pointer = None;
+    if let Ok(slots) = nmtb.read_slots(0..frontier).await {
+        if let Some((slot, _)) = slots
+            .into_iter()
+            .find(|(_, target)| target == content_address)
+        {
+            pointer = crate::nmtb::pointer_address_for_slot(slot)
+                .ok()
+                .map(pointer_chunk);
         }
     }
     state

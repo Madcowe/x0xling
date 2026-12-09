@@ -179,10 +179,11 @@ async fn nmtb_tolerates_non_jobbies() {
         .await
         .expect("put non-final pointer at slot 7");
 
-    let heads = nmtb
+    let (frontier, heads) = nmtb
         .discover_trail_heads(&store, None)
         .await
         .expect("discover trail heads");
+    assert_eq!(frontier, 7, "frontier reflects the last occupied slot + 1");
     assert_eq!(heads.len(), 3);
     assert_eq!(heads[0].0, 0);
     assert_eq!(heads[0].1, zero_addr);

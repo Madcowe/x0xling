@@ -248,7 +248,7 @@ impl NmtbClient {
         &self,
         store: &dyn AutStore,
         frontier_hint: Option<u64>,
-    ) -> Result<Vec<(u64, String, Jobbie)>, String> {
+    ) -> Result<(u64, Vec<(u64, String, Jobbie)>), String> {
         let frontier = self.find_frontier(frontier_hint).await?;
         let start = frontier.saturating_sub(20);
         let mut heads = Vec::new();
@@ -263,7 +263,7 @@ impl NmtbClient {
             };
             heads.push((index, target, jobbie));
         }
-        Ok(heads)
+        Ok((frontier, heads))
     }
 }
 
@@ -285,7 +285,7 @@ pub async fn recover_jobbie_head(
         return Some(address);
     }
     let (store, nmtb) = (store?, nmtb?);
-    let heads = nmtb.discover_trail_heads(store, frontier_hint).await.ok()?;
+    let (_frontier, heads) = nmtb.discover_trail_heads(store, frontier_hint).await.ok()?;
     heads
         .into_iter()
         .max_by_key(|(slot, _, _)| *slot)

@@ -290,7 +290,7 @@ pub async fn trail(
     if (address.is_none() || discover)
         && let Some(nmtb) = nmtb
     {
-        if let Ok(heads) = nmtb.discover_trail_heads(store, None).await {
+        if let Ok((_frontier, heads)) = nmtb.discover_trail_heads(store, None).await {
             discovered_heads = Some(heads.clone());
             if address.is_none() {
                 address = heads

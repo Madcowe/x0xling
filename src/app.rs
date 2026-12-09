@@ -414,16 +414,19 @@ impl AppCore {
                     Ok(nmtb) => {
                         // Slow NMTB scan runs before the trail index is marked
                         // ready so the UI's "checking" state covers the wait.
-                        let head = match &store {
-                            Some(store) => nmtb
-                                .discover_trail_heads(store, None)
-                                .await
-                                .ok()
-                                .and_then(|heads| {
-                                    heads.into_iter().max_by_key(|(slot, _, _)| *slot)
-                                })
-                                .map(|(_, address, _)| address),
-                            None => None,
+                        let (head, discovered_frontier) = match &store {
+                            Some(store) => {
+                                match nmtb.discover_trail_heads(store, None).await.ok() {
+                                    Some((frontier, heads)) => (
+                                        heads.into_iter()
+                                            .max_by_key(|(slot, _, _)| *slot)
+                                            .map(|(_, address, _)| address),
+                                        Some(frontier),
+                                    ),
+                                    None => (None, None),
+                                }
+                            }
+                            None => (None, None),
                         };
                         let saved_to_check = {
                             let guard = app.lock().await;
@@ -438,6 +441,9 @@ impl AppCore {
                         };
                         let _ = cell.set(nmtb);
                         let mut guard = app.lock().await;
+                        if let Some(f) = discovered_frontier {
+                            guard.nmtb_frontier = guard.nmtb_frontier.max(Some(f));
+                        }
                         if stale_saved && guard.xophi.latest_jobbie_addr == saved_to_check {
                             // The saved head is unreachable on this network.
                             // Fall back to the NMTB-discovered head, if any.
@@ -918,12 +924,15 @@ impl AppCore {
                 if address.is_none()
                     && let (Some(nmtb), Some(store)) = (self.nmtb.get(), &self.store)
                 {
-                    address = nmtb
-                        .discover_trail_heads(store, None)
-                        .await
-                        .ok()
-                        .and_then(|heads| heads.into_iter().max_by_key(|(slot, _, _)| *slot))
-                        .map(|(_, address, _)| address);
+                    if let Some((frontier, heads)) =
+                        nmtb.discover_trail_heads(store, None).await.ok()
+                    {
+                        self.nmtb_frontier = self.nmtb_frontier.max(Some(frontier));
+                        address = heads
+                            .into_iter()
+                            .max_by_key(|(slot, _, _)| *slot)
+                            .map(|(_, address, _)| address);
+                    }
                 }
                 let address = address.ok_or_else(|| "no jobbie address known yet.".to_string())?;
                 let store = self.store.as_ref().ok_or_else(|| {
@@ -934,15 +943,20 @@ impl AppCore {
                     Err(e) if auto => {
                         // Stale saved address. Try the NMTB-discovered head.
                         let fallback = match self.nmtb.get() {
-                            Some(nmtb) => nmtb
-                                .discover_trail_heads(store, None)
-                                .await
-                                .ok()
-                                .and_then(|heads| {
-                                    heads.into_iter().max_by_key(|(slot, _, _)| *slot)
-                                })
-                                .map(|(_, addr, _)| addr)
-                                .filter(|addr| addr != &address),
+                            Some(nmtb) => {
+                                let discovered =
+                                    nmtb.discover_trail_heads(store, None).await.ok();
+                                if let Some((frontier, _)) = &discovered {
+                                    self.nmtb_frontier =
+                                        self.nmtb_frontier.max(Some(*frontier));
+                                }
+                                discovered
+                                    .and_then(|(_, heads)| {
+                                        heads.into_iter().max_by_key(|(slot, _, _)| *slot)
+                                    })
+                                    .map(|(_, addr, _)| addr)
+                                    .filter(|addr| addr != &address)
+                            }
                             None => None,
                         };
                         match fallback {
