@@ -53,7 +53,6 @@ Each jobbie links to its parent(s) via `previous_jobbies`.
 - When partitions merge, a merge jobbie references multiple parents, creating
   a DAG.
 - The NMTB is the index; the `previous_jobbies` links are the topology.
-- A jobbie embeds its `slot_number`, binding the global index to the DAG.
 - On the web map, each jobbie is plotted by its Autonomi content address
   (Morton-folded). DAG edges reveal partition and reunion history; merge edges
   are dashed.
@@ -113,9 +112,8 @@ env -u SECRET_KEY cargo run -- --devnet-manifest ~/.ant-dev/devnet-manifest.json
 env -u SECRET_KEY cargo run -- --devnet-manifest ~/.ant-dev/devnet-manifest.json trail
 ```
 
-You should see a `⚠ devnet mode: ...` banner, a `jobbie born: <64-char address>`,
-and `nmtb slot: N`. The new jobbie is at the head of the trail. No mainnet funds
-are spent.
+You should see a `⚠ devnet mode: ...` banner and a `jobbie born: <64-char address>`.
+The new jobbie is at the head of the trail. No mainnet funds are spent.
 
 To simulate a cold start, delete `state.json` and rediscover all lineages from
 the NMTB alone:

@@ -13,7 +13,7 @@ use crate::protocol::messages::{GossipMessage, valid_address};
 use crate::state::xophi::Xophi;
 use std::fmt;
 
-pub const JOBBIE_VERSION: u8 = 2;
+pub const JOBBIE_VERSION: u8 = 3;
 const MAX_TRAIL_DEPTH: usize = 1000;
 const MAX_JOBBIE_BYTES: usize = 1_048_576;
 const MAX_JOBBIE_LINKS: usize = 64;
@@ -34,8 +34,6 @@ pub struct Jobbie {
     )]
     pub previous_jobbies: Vec<String>,
     pub jobbie_number: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot_number: Option<u64>,
 }
 
 fn validate_jobbie(jobbie: &Jobbie) -> Result<(), String> {
@@ -126,7 +124,6 @@ impl Jobbie {
         digestion_tale: impl Into<String>,
         previous_jobbies: Vec<String>,
         jobbie_number: u32,
-        slot_number: Option<u64>,
     ) -> Self {
         Self {
             version: JOBBIE_VERSION,
@@ -137,7 +134,6 @@ impl Jobbie {
             digestion_tale: digestion_tale.into(),
             previous_jobbies,
             jobbie_number,
-            slot_number,
         }
     }
 
@@ -152,6 +148,7 @@ pub enum JobbieOutcome {
         jobbie: Jobbie,
         address: String,
         cost: Option<String>,
+        nmtb_slot: Option<u64>,
         celebration: String,
         announcement: GossipMessage,
     },
@@ -213,7 +210,6 @@ pub async fn create_and_store_jobbie(
             digestion_tale,
             previous_jobbies,
             jobbie_number,
-            None,
         );
         return orphan_jobbie(
             xophi,
@@ -222,76 +218,51 @@ pub async fn create_and_store_jobbie(
         );
     };
 
-    // The slot must be known before upload: it is embedded in the immutable
-    // jobbie and the slot pointer is immutable once written.
-    let mut slot_number = match nmtb {
-        Some(nmtb) => match nmtb.find_frontier(None).await {
-            Ok(frontier) => Some(frontier),
-            Err(_) => None,
-        },
+    let jobbie = Jobbie::new(
+        feeder_agent_id,
+        telemetry,
+        snack,
+        digestion_tale,
+        previous_jobbies,
+        jobbie_number,
+    );
+
+    let json = match jobbie.to_pretty_json() {
+        Ok(json) => json,
+        Err(e) => return orphan_jobbie(xophi, jobbie, &format!("serialization failed: {e}")),
+    };
+    let temp_path =
+        std::env::temp_dir().join(format!("x0xling-jobbie-{}.json", uuid::Uuid::new_v4()));
+    if let Err(e) = tokio::fs::write(&temp_path, &json).await {
+        return orphan_jobbie(xophi, jobbie, &format!("temp write failed: {e}"));
+    }
+    let cost = match cost_client {
+        Some(cli) => cli.cost(&temp_path).await.ok().map(|c| c.to_string()),
         None => None,
     };
+    let uploaded = store.upload_public(json.as_bytes()).await;
+    let _ = tokio::fs::remove_file(&temp_path).await;
 
-    let mut attempts = 0;
-    loop {
-        let jobbie = Jobbie::new(
-            feeder_agent_id,
-            telemetry.clone(),
-            snack,
-            digestion_tale,
-            previous_jobbies.clone(),
-            jobbie_number,
-            slot_number,
-        );
-        let json = match jobbie.to_pretty_json() {
-            Ok(json) => json,
-            Err(e) => return orphan_jobbie(xophi, jobbie, &format!("serialization failed: {e}")),
-        };
-        let temp_path =
-            std::env::temp_dir().join(format!("x0xling-jobbie-{}.json", uuid::Uuid::new_v4()));
-        if let Err(e) = tokio::fs::write(&temp_path, &json).await {
-            return orphan_jobbie(xophi, jobbie, &format!("temp write failed: {e}"));
+    let address = match uploaded {
+        Ok(address) => address,
+        Err(e) => {
+            return orphan_jobbie(xophi, jobbie, &format!("Autonomi upload failed: {e}"));
         }
-        let cost = match cost_client {
-            Some(cli) => cli.cost(&temp_path).await.ok().map(|c| c.to_string()),
-            None => None,
-        };
-        let uploaded = store.upload_public(json.as_bytes()).await;
-        let _ = tokio::fs::remove_file(&temp_path).await;
+    };
 
-        let address = match uploaded {
-            Ok(address) => address,
-            Err(e) => {
-                return orphan_jobbie(xophi, jobbie, &format!("Autonomi upload failed: {e}"));
-            }
-        };
-
-        if let (Some(nmtb), Some(slot)) = (nmtb, slot_number) {
-            match nmtb
-                .register_slot(&crate::nmtb::slot_name(slot), &address)
-                .await
-            {
-                Ok(()) => {
-                    return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
-                }
-                Err(e) if e.starts_with("slot already taken") && attempts < 5 => {
-                    attempts += 1;
-                    let Some(next) = slot.checked_add(1) else {
-                        return orphan_jobbie(xophi, jobbie, "NMTB slot space exhausted");
-                    };
-                    slot_number = Some(next);
-                    continue;
-                }
-                Err(_) => {
-                    // The immutable jobbie is already public. Return that exact
-                    // link instead of re-uploading a different, slot-less copy.
-                    return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
-                }
-            }
-        }
-
-        return finish_stored(xophi, jobbie, address, cost, snack, digestion_tale);
-    }
+    let nmtb_slot = match nmtb {
+        Some(nmtb) => nmtb.append_slot(&address, None).await.ok(),
+        None => None,
+    };
+    finish_stored(
+        xophi,
+        jobbie,
+        address,
+        cost,
+        nmtb_slot,
+        snack,
+        digestion_tale,
+    )
 }
 
 fn finish_stored(
@@ -299,6 +270,7 @@ fn finish_stored(
     jobbie: Jobbie,
     address: String,
     cost: Option<String>,
+    nmtb_slot: Option<u64>,
     snack: &str,
     digestion_tale: &str,
 ) -> JobbieOutcome {
@@ -313,6 +285,7 @@ fn finish_stored(
         jobbie,
         address,
         cost,
+        nmtb_slot,
         celebration,
         announcement,
     }
@@ -363,12 +336,16 @@ pub async fn fetch_trail(
         if !visited.insert(addr.clone()) {
             continue; // cycle guard
         }
-        let bytes = store
-            .download(&addr)
-            .await
-            .map_err(|e| format!("failed to fetch {addr}: {e}"))?;
-        let jobbie =
-            parse_jobbie(&bytes).map_err(|e| format!("jobbie at {addr} is invalid: {e}"))?;
+        let bytes = match store.download(&addr).await {
+            Ok(bytes) => bytes,
+            Err(_) if !trail.is_empty() => continue, // skip unreachable ancestor
+            Err(e) => return Err(format!("failed to fetch {addr}: {e}")),
+        };
+        let jobbie = match parse_jobbie(&bytes) {
+            Ok(j) => j,
+            Err(_) if !trail.is_empty() => continue, // skip corrupt ancestor
+            Err(e) => return Err(format!("jobbie at {addr} is invalid: {e}")),
+        };
         if visited.len().saturating_add(queue.len()) > MAX_TRAIL_DEPTH {
             return Err(format!("trail exceeds maximum depth ({MAX_TRAIL_DEPTH})"));
         }
@@ -394,9 +371,6 @@ pub fn format_trail_human(trail: &[(String, Jobbie)]) -> String {
             truncate(&jobbie.digestion_tale, 100),
             jobbie.feeder_agent_id,
         ));
-        if let Some(slot) = jobbie.slot_number {
-            out.push_str(&format!("   nmtb slot: {slot}\n"));
-        }
         if !jobbie.previous_jobbies.is_empty() {
             out.push_str(&format!(
                 "   previous: {}\n",
@@ -438,14 +412,13 @@ mod tests {
             "the tale",
             Vec::new(),
             1,
-            Some(42),
         );
         let raw = jobbie.to_pretty_json().unwrap();
+        assert!(!raw.contains("slot_number"));
         let parsed: Jobbie = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed, jobbie);
-        assert_eq!(parsed.version, 2);
+        assert_eq!(parsed.version, 3);
         assert!(parsed.previous_jobbies.is_empty());
-        assert_eq!(parsed.slot_number, Some(42));
     }
 
     #[test]
@@ -457,7 +430,6 @@ mod tests {
             "tale",
             (0..65).map(|_| "a".repeat(64)).collect(),
             1,
-            None,
         );
         jobbie.timestamp = chrono::Utc::now().to_rfc3339();
         let bytes = serde_json::to_vec(&jobbie).unwrap();
@@ -473,7 +445,6 @@ mod tests {
             "tale",
             vec!["a".repeat(64)],
             1,
-            None,
         );
         jobbie.timestamp = chrono::Utc::now().to_rfc3339();
         let bytes = serde_json::to_vec(&jobbie).unwrap();
@@ -498,7 +469,6 @@ mod tests {
         );
         let parsed: Jobbie = parse_jobbie(raw.as_bytes()).unwrap();
         assert_eq!(parsed.previous_jobbies, vec!["ab".repeat(32)]);
-        assert_eq!(parsed.slot_number, None);
         let raw_null = raw.replace(&format!("\"{}\"", "ab".repeat(32)), "null");
         let parsed_null: Jobbie = serde_json::from_str(&raw_null).unwrap();
         assert!(parsed_null.previous_jobbies.is_empty());
@@ -543,7 +513,7 @@ mod tests {
                     a if a == addresses[3] => ("root snack", vec![]),
                     _ => return Err(crate::net::autonomi::AutError("missing".into())),
                 };
-                let jobbie = Jobbie::new("f", MachineAura::gather(), snack, "t", prev, 1, None);
+                let jobbie = Jobbie::new("f", MachineAura::gather(), snack, "t", prev, 1);
                 Ok(jobbie.to_pretty_json().unwrap().into_bytes())
             }
         }
@@ -564,20 +534,80 @@ mod tests {
     }
 
     #[test]
-    fn human_format_is_nonempty() {
-        let jobbie = Jobbie::new(
-            "f",
-            MachineAura::gather(),
-            "snack",
-            "tale",
-            Vec::new(),
-            1,
-            Some(3),
+    fn trail_skips_unreachable_ancestors() {
+        // Chain: aa -> [bb, cc]; bb -> Err; cc -> [dd]; dd -> []
+        // Expected trail: [aa, cc, dd] — bb is skipped (unreachable)
+        struct PartialStore;
+        #[async_trait::async_trait]
+        impl AutStore for PartialStore {
+            async fn upload_public(
+                &self,
+                _: &[u8],
+            ) -> Result<String, crate::net::autonomi::AutError> {
+                unreachable!()
+            }
+            async fn download(
+                &self,
+                address: &str,
+            ) -> Result<Vec<u8>, crate::net::autonomi::AutError> {
+                let addresses = [
+                    "aa".repeat(32),
+                    "bb".repeat(32),
+                    "cc".repeat(32),
+                    "dd".repeat(32),
+                ];
+                let (snack, prev): (&str, Vec<String>) = match address {
+                    a if a == addresses[0] => ("head", addresses[1..3].to_vec()),
+                    a if a == addresses[1] => {
+                        return Err(crate::net::autonomi::AutError("gone".into()));
+                    }
+                    a if a == addresses[2] => ("right", addresses[3..].to_vec()),
+                    a if a == addresses[3] => ("root", vec![]),
+                    _ => return Err(crate::net::autonomi::AutError("missing".into())),
+                };
+                let jobbie = Jobbie::new("f", MachineAura::gather(), snack, "t", prev, 1);
+                Ok(jobbie.to_pretty_json().unwrap().into_bytes())
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let trail = runtime
+            .block_on(fetch_trail(&PartialStore, &"aa".repeat(32)))
+            .unwrap();
+        let addrs: Vec<&str> = trail.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(
+            addrs,
+            vec!["aa".repeat(32), "cc".repeat(32), "dd".repeat(32)]
         );
+    }
+
+    #[test]
+    fn trail_head_failure_is_still_error() {
+        struct EmptyStore;
+        #[async_trait::async_trait]
+        impl AutStore for EmptyStore {
+            async fn upload_public(
+                &self,
+                _: &[u8],
+            ) -> Result<String, crate::net::autonomi::AutError> {
+                unreachable!()
+            }
+            async fn download(&self, _: &str) -> Result<Vec<u8>, crate::net::autonomi::AutError> {
+                Err(crate::net::autonomi::AutError("gone".into()))
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        assert!(
+            runtime
+                .block_on(fetch_trail(&EmptyStore, &"aa".repeat(32)))
+                .is_err()
+        );
+    }
+    #[test]
+    fn human_format_is_nonempty() {
+        let jobbie = Jobbie::new("f", MachineAura::gather(), "snack", "tale", Vec::new(), 1);
         let text = format_trail_human(&[("addr".into(), jobbie)]);
         assert!(text.contains("jobbie #1"));
         assert!(text.contains("snack"));
-        assert!(text.contains("nmtb slot: 3"));
         assert_eq!(
             format_trail_human(&[]),
             "No jobbies found. The trail is cold."

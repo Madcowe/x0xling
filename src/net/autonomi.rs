@@ -99,6 +99,18 @@ impl NetworkConfig {
     }
 }
 
+/// Stable identity for the network whose state is being persisted.
+pub fn network_fingerprint(config: &NetworkConfig) -> String {
+    let Some(path) = config.devnet_manifest.as_ref() else {
+        return "live".to_string();
+    };
+    let Ok(content) = std::fs::read(path) else {
+        return format!("devnet:{}", path.display());
+    };
+    let hash = blake3::hash(&content);
+    format!("devnet:{}", hash.to_hex())
+}
+
 #[derive(Clone)]
 pub struct CliAutStore {
     binary: PathBuf,
@@ -400,5 +412,61 @@ mod tests {
             devnet_manifest: Some(manifest),
         };
         assert!(secret_key_for_devnet(&network, false).is_none());
+    }
+
+    #[test]
+    fn fingerprint_live_vs_devnet() {
+        let live = NetworkConfig {
+            devnet_manifest: None,
+        };
+        assert_eq!(network_fingerprint(&live), "live");
+
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("manifest.json");
+        std::fs::write(
+            &manifest,
+            r#"{"data_dir":"/tmp/test","created_at":"2026-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+        let content = std::fs::read(&manifest).unwrap();
+        let expected = format!("devnet:{}", blake3::hash(&content).to_hex());
+        let devnet = NetworkConfig {
+            devnet_manifest: Some(manifest),
+        };
+        assert_eq!(network_fingerprint(&devnet), expected);
+    }
+
+    #[test]
+    fn fingerprint_falls_back_to_manifest_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.json");
+        let network = NetworkConfig {
+            devnet_manifest: Some(missing.clone()),
+        };
+        assert_eq!(
+            network_fingerprint(&network),
+            format!("devnet:{}", missing.display())
+        );
+
+        let invalid = dir.path().join("invalid.json");
+        std::fs::write(&invalid, "not json").unwrap();
+        let expected = format!(
+            "devnet:{}",
+            blake3::hash(&std::fs::read(&invalid).unwrap()).to_hex()
+        );
+        let network = NetworkConfig {
+            devnet_manifest: Some(invalid),
+        };
+        assert_eq!(network_fingerprint(&network), expected);
+
+        // A path that cannot be read falls back to the manifest path.
+        let unreadable = dir.path().to_path_buf();
+        let network = NetworkConfig {
+            devnet_manifest: Some(unreadable.clone()),
+        };
+        assert_eq!(
+            network_fingerprint(&network),
+            format!("devnet:{}", unreadable.display())
+        );
     }
 }

@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use ant_name::canonical::canonicalize;
 use ant_name::derive::derive_identity;
+use ant_name::model::parse_target_address;
+use ant_protocol::pointer::{Pointer, PointerTarget, PointerTargetKind};
 use async_trait::async_trait;
 use bytes::Bytes;
 use x0xling::jobbie::Jobbie;
@@ -72,15 +74,14 @@ fn parse_address(address: &str) -> Result<[u8; 32], AutError> {
     Ok(out)
 }
 
-fn jobbie(slot_number: u64, snack: &str) -> Jobbie {
+fn jobbie(number: u64, snack: &str) -> Jobbie {
     Jobbie::new(
         "nmtb-test-feeder",
         MachineAura::gather(),
         snack,
         "nmtb tolerance test",
         Vec::new(),
-        slot_number as u32,
-        Some(slot_number),
+        number as u32,
     )
 }
 
@@ -126,7 +127,7 @@ async fn nmtb_tolerates_non_jobbies() {
         .await
         .expect("register slot 2");
 
-    // Slot 3 — valid Jobbie JSON with mismatched slot_number.
+    // Slot 3 — valid Jobbie placed by a third party (accepted without slot match).
     let wrong = jobbie(999, "wrong slot number");
     let wrong_addr = store
         .upload_public(wrong.to_pretty_json().expect("serialize").as_bytes())
@@ -159,22 +160,59 @@ async fn nmtb_tolerates_non_jobbies() {
     nmtb.register_slot(&slot_name(6), &six_addr)
         .await
         .expect("register slot 6");
+    // Slot 7 — non-final pointer (counter=0, mutable). An attacker could
+    // register one to squat a slot with a pointer they can later redirect.
+    // The NMTB must treat this as empty: resolve_slot sees Open (no final
+    // state) and returns None.
+    let nonfinal_target = "ff".repeat(32);
+    let nonfinal_target_xor = parse_target_address(&nonfinal_target).expect("parse target");
+    let canonical = canonicalize(&slot_name(7)).expect("canonicalize slot 7");
+    let identity = derive_identity(&canonical).expect("derive slot 7 identity");
+    let nonfinal_ptr = Pointer::create(
+        &identity.secret_key,
+        &identity.public_key,
+        PointerTarget::new(PointerTargetKind::Chunk, nonfinal_target_xor),
+    )
+    .expect("sign non-final pointer");
+    client
+        .pointer_put(&nonfinal_ptr)
+        .await
+        .expect("put non-final pointer at slot 7");
 
     let heads = nmtb
         .discover_trail_heads(&store, None)
         .await
         .expect("discover trail heads");
-    assert_eq!(heads.len(), 2);
+    assert_eq!(heads.len(), 3);
     assert_eq!(heads[0].0, 0);
     assert_eq!(heads[0].1, zero_addr);
     assert_eq!(heads[0].2.snack, "slot zero ok");
-    assert_eq!(heads[1].0, 6);
-    assert_eq!(heads[1].1, six_addr);
-    assert_eq!(heads[1].2.snack, "slot six ok");
+    assert_eq!(heads[1].0, 3);
+    assert_eq!(heads[1].1, wrong_addr);
+    assert_eq!(heads[1].2.snack, "wrong slot number");
+    assert_eq!(heads[2].0, 6);
+    assert_eq!(heads[2].1, six_addr);
+    assert_eq!(heads[2].2.snack, "slot six ok");
+
+    // The non-final pointer at slot 7 is invisible: resolve_slot sees
+    // Open (no final state) → None, so find_frontier returns 7.
+    let frontier = nmtb.find_frontier(None).await.expect("find frontier");
+    assert_eq!(frontier, 7, "non-final pointer does not occupy the slot");
+
+    // A final pointer can still claim the same slot.
+    let reclaim = jobbie(7, "reclaimed over non-final");
+    let reclaim_addr = store
+        .upload_public(reclaim.to_pretty_json().expect("serialize").as_bytes())
+        .await
+        .expect("upload reclaim jobbie");
+    nmtb.register_slot(&slot_name(7), &reclaim_addr)
+        .await
+        .expect("final pointer overwrites non-final at slot 7");
 
     // The raw NMTB keeps every slot; filtering lives in discover_trail_heads.
-    let slots = nmtb.read_slots(0..7).await.expect("read slots 0..7");
-    assert_eq!(slots.len(), 7);
+    let slots = nmtb.read_slots(0..8).await.expect("read slots 0..8");
+    assert_eq!(slots.len(), 8);
+    assert_eq!(slots[7], (7, reclaim_addr));
     assert_eq!(slots[0], (0, zero_addr));
     assert_eq!(slots[1], (1, garbage_addr));
     assert_eq!(slots[2], (2, json_addr));

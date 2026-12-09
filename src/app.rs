@@ -20,7 +20,7 @@ use ant_fold::{fold, fold_normalised};
 use xor_name::XorName;
 
 use crate::jobbie::{self, JobbieOutcome};
-use crate::net::autonomi::{AutStore, CliAutStore};
+use crate::net::autonomi::{AutStore, CliAutStore, NetworkConfig, network_fingerprint};
 use crate::net::x0x::{LOCAL_CMD_TOPIC, LOCAL_RESP_TOPIC, X0XLING_TOPIC, X0xClient};
 use crate::persist::SavedState;
 use crate::protocol::messages::{GossipMessage, MessageKind, MessageLog, valid_address};
@@ -221,8 +221,23 @@ impl AppCore {
         let mut message_log = MessageLog::default();
         let mut tracker = HostTracker::default();
         let saved = SavedState::load();
-        let saved_addr = saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone());
-        let saved_frontier = saved.as_ref().and_then(|s| s.nmtb_frontier);
+        let current_fp = network_fingerprint(&NetworkConfig {
+            devnet_manifest: devnet_manifest.clone(),
+        });
+        let network_match = saved
+            .as_ref()
+            .and_then(|s| s.network_id.as_deref())
+            == Some(current_fp.as_str());
+        let saved_addr = if network_match {
+            saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone())
+        } else {
+            None
+        };
+        let saved_frontier = if network_match {
+            saved.as_ref().and_then(|s| s.nmtb_frontier)
+        } else {
+            None
+        };
         let outcome =
             listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved_addr)
                 .await;
@@ -410,8 +425,26 @@ impl AppCore {
                                 .map(|(_, address, _)| address),
                             None => None,
                         };
+                        let saved_to_check = {
+                            let guard = app.lock().await;
+                            guard.xophi.latest_jobbie_addr.clone()
+                        };
+                        let stale_saved = match (&store, saved_to_check.as_deref()) {
+                            (Some(store), Some(saved)) => !store
+                                .download(saved)
+                                .await
+                                .is_ok_and(|bytes| crate::jobbie::parse_jobbie(&bytes).is_ok()),
+                            _ => false,
+                        };
                         let _ = cell.set(nmtb);
                         let mut guard = app.lock().await;
+                        if stale_saved && guard.xophi.latest_jobbie_addr == saved_to_check {
+                            // The saved head is unreachable on this network.
+                            // Fall back to the NMTB-discovered head, if any.
+                            guard.xophi.latest_jobbie_addr = head.clone();
+                            guard.xophi.jobbie_count = 0;
+                            guard.save_state();
+                        }
                         guard.nmtb_trail_head = head;
                         guard.nmtb_connecting = false;
                         guard.say(String::from("~ trail index connected."));
@@ -483,9 +516,16 @@ impl AppCore {
             latest_jobbie_addr: self.xophi.latest_jobbie_addr.clone(),
             jobbie_count: self.xophi.jobbie_count,
             nmtb_frontier: self.nmtb_frontier,
+            network_id: Some(network_fingerprint(&self.network_config())),
         };
         if let Err(e) = state.save() {
             eprintln!("warning: could not persist trail state: {e}");
+        }
+    }
+
+    fn network_config(&self) -> NetworkConfig {
+        NetworkConfig {
+            devnet_manifest: self.devnet_manifest.clone(),
         }
     }
 
@@ -753,6 +793,7 @@ impl AppCore {
         snack: String,
         tale: String,
     ) {
+        let clone_start_addr = xophi.latest_jobbie_addr.clone();
         let cost_client = store.clone();
         let outcome = jobbie::create_and_store_jobbie(
             store.as_ref().map(|s| s as &dyn AutStore),
@@ -766,8 +807,12 @@ impl AppCore {
         .await;
 
         let mut guard = app.lock().await;
-        guard.xophi.latest_jobbie_addr = xophi.latest_jobbie_addr.clone();
-        guard.xophi.jobbie_count = xophi.jobbie_count;
+        let new_addr = xophi.latest_jobbie_addr.clone();
+        if new_addr != clone_start_addr {
+            // A new jobbie was stored — apply its address and increment the LIVE count.
+            guard.xophi.latest_jobbie_addr = new_addr;
+            guard.xophi.jobbie_count = guard.xophi.jobbie_count.saturating_add(1);
+        }
         match &outcome {
             JobbieOutcome::Stored { celebration, .. } => {
                 guard.say(format!("x0phi: {celebration}"));
@@ -775,8 +820,10 @@ impl AppCore {
                     let count = guard.xophi.jobbie_count;
                     guard.say(format!("~ jobbie #{count} stored: {addr}"));
                 }
-                if let JobbieOutcome::Stored { jobbie, .. } = &outcome
-                    && let Some(slot) = jobbie.slot_number
+                if let JobbieOutcome::Stored {
+                    nmtb_slot: Some(slot),
+                    ..
+                } = &outcome
                 {
                     guard.say(format!("~ nmtb slot: {slot}"));
                     guard.nmtb_frontier = Some(slot + 1);
@@ -866,9 +913,9 @@ impl AppCore {
                 })
             }
             AppCommand::Trail { address } => {
-                let mut address = address
-                    .filter(|a| !a.trim().is_empty())
-                    .or_else(|| self.xophi.latest_jobbie_addr.clone());
+                let explicit = address.filter(|a| !a.trim().is_empty());
+                let auto = explicit.is_none();
+                let mut address = explicit.or_else(|| self.xophi.latest_jobbie_addr.clone());
                 if address.is_none()
                     && let (Some(nmtb), Some(store)) = (self.nmtb.get(), &self.store)
                 {
@@ -883,18 +930,38 @@ impl AppCore {
                 let store = self.store.as_ref().ok_or_else(|| {
                     "the Autonomi portal is closed (ant CLI unavailable).".to_string()
                 })?;
-                let mut trail = jobbie::fetch_trail(store, &address)
-                    .await
-                    .map_err(|e| format!("trail error: {e}"))?;
+                let mut trail = match jobbie::fetch_trail(store, &address).await {
+                    Ok(trail) => trail,
+                    Err(e) if auto => {
+                        // Stale saved address. Try the NMTB-discovered head.
+                        let fallback = match self.nmtb.get() {
+                            Some(nmtb) => nmtb
+                                .discover_trail_heads(store, None)
+                                .await
+                                .ok()
+                                .and_then(|heads| {
+                                    heads.into_iter().max_by_key(|(slot, _, _)| *slot)
+                                })
+                                .map(|(_, addr, _)| addr)
+                                .filter(|addr| addr != &address),
+                            None => None,
+                        };
+                        match fallback {
+                            Some(fallback) => jobbie::fetch_trail(store, &fallback)
+                                .await
+                                .map_err(|e| format!("trail error: {e}"))?,
+                            None => return Err(format!("trail error: {e}")),
+                        }
+                    }
+                    Err(e) => return Err(format!("trail error: {e}")),
+                };
                 trail.reverse();
                 let text = jobbie::format_trail_human(&trail);
                 let lines: Vec<String> = text.lines().map(str::to_string).collect();
                 for line in &lines {
                     self.say(line.clone());
                 }
-                Ok(CommandResult::Trail {
-                    lines: lines.clone(),
-                })
+                Ok(CommandResult::Trail { lines })
             }
             AppCommand::Status => {
                 let state = self.state_name().to_string();

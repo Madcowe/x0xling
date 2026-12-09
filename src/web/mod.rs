@@ -59,7 +59,7 @@ use crate::app::{
 };
 use crate::deps::{self, DepsStatus};
 use crate::jobbie::{self, Jobbie};
-use crate::net::autonomi::{CliAutStore, NetworkConfig};
+use crate::net::autonomi::{CliAutStore, NetworkConfig, network_fingerprint};
 use crate::net::x0x::X0xClient;
 use crate::persist::SavedState;
 use crate::personality::corpus::CORPUS;
@@ -269,7 +269,7 @@ struct TrailQuery {
     address: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct TrailXophi {
     agent_id: String,
     coords: Option<[f64; 2]>,
@@ -287,7 +287,6 @@ struct TrailJobbie {
     feeder: String,
     timestamp: String,
     previous_addresses: Vec<String>,
-    slot_number: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -312,7 +311,6 @@ fn trail_jobbie(address: String, jobbie: Jobbie) -> TrailJobbie {
         feeder: jobbie.feeder_agent_id,
         timestamp: jobbie.timestamp,
         previous_addresses: jobbie.previous_jobbies,
-        slot_number: jobbie.slot_number,
     }
 }
 
@@ -320,7 +318,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
-    let (store, address, nmtb_connecting, explicit_address, xophi) = {
+    let (store, address, nmtb_head, nmtb_connecting, explicit_address, xophi) = {
         let guard = core.lock().await;
         let explicit_address = query
             .address
@@ -338,6 +336,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
         (
             guard.store.clone(),
             address,
+            guard.nmtb_trail_head.clone(),
             guard.nmtb_connecting,
             explicit_address,
             TrailXophi {
@@ -374,24 +373,18 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     };
 
     match jobbie::fetch_trail(&store, &address).await {
-        Ok(trail) => Json(TrailResponse {
-            jobbies: trail
-                .into_iter()
-                .map(|(address, jobbie)| trail_jobbie(address, jobbie))
-                .collect(),
-            xophi,
-            error: None,
-            checking: false,
-        })
-        .into_response(),
-        Err(_) if suppress_fetch_error => Json(TrailResponse {
-            // Stale/unfetchable NMTB head: nothing to show, not an error.
-            jobbies: Vec::new(),
-            xophi,
-            error: None,
-            checking: false,
-        })
-        .into_response(),
+        Ok(trail) => trail_response(&xophi, trail),
+        Err(_) if suppress_fetch_error => {
+            // Auto-resolved address failed. Try NMTB-discovered head if different.
+            if let Some(fallback) = nmtb_head.filter(|head| head != &address) {
+                match jobbie::fetch_trail(&store, &fallback).await {
+                    Ok(trail) => trail_response(&xophi, trail),
+                    Err(_) => empty_trail_response(&xophi),
+                }
+            } else {
+                empty_trail_response(&xophi)
+            }
+        }
         Err(e) => Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,
@@ -400,6 +393,30 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
         })
         .into_response(),
     }
+}
+
+fn trail_response(xophi: &TrailXophi, trail: Vec<(String, Jobbie)>) -> Response {
+    Json(TrailResponse {
+        jobbies: trail
+            .into_iter()
+            .map(|(address, jobbie)| trail_jobbie(address, jobbie))
+            .collect(),
+        xophi: xophi.clone(),
+        error: None,
+        checking: false,
+    })
+    .into_response()
+}
+
+fn empty_trail_response(xophi: &TrailXophi) -> Response {
+    Json(TrailResponse {
+        // Stale/unfetchable NMTB head: nothing to show, not an error.
+        jobbies: Vec::new(),
+        xophi: xophi.clone(),
+        error: None,
+        checking: false,
+    })
+    .into_response()
 }
 
 async fn cost_estimate(state: &SharedCore) -> Value {
@@ -682,9 +699,12 @@ async fn api_start_x0xd(State(state): State<SharedCore>) -> Json<Value> {
     }
 }
 
-fn load_xophi() -> Xophi {
+fn load_xophi(network: &NetworkConfig) -> Xophi {
     let mut xophi = Xophi::new(PersonalityEngine::new(CORPUS), MachineAura::gather());
-    if let Some(saved) = SavedState::load() {
+    let fingerprint = network_fingerprint(network);
+    if let Some(saved) = SavedState::load()
+        && saved.network_id.as_deref() == Some(fingerprint.as_str())
+    {
         xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
         xophi.jobbie_count = saved.jobbie_count;
     }
@@ -723,7 +743,7 @@ async fn boot_live(state: &SharedCore) -> Result<(), String> {
         AppCore::boot(InteractiveConfig {
             client,
             own_agent_id: agent.agent_id,
-            xophi: load_xophi(),
+            xophi: load_xophi(&state.network),
             store,
             devnet_manifest: state.network.devnet_manifest.clone(),
             warn_no_wallet,
@@ -779,7 +799,6 @@ mod tests {
             &"t".repeat(180),
             vec!["ab".repeat(32)],
             7,
-            Some(9),
         );
         let address = "11".repeat(32);
         let item = trail_jobbie(address.clone(), jobbie);
@@ -788,7 +807,6 @@ mod tests {
         assert_eq!(item.snack, "pizza");
         assert_eq!(item.tale_preview.chars().count(), 100);
         assert_eq!(item.previous_addresses, vec!["ab".repeat(32)]);
-        assert_eq!(item.slot_number, Some(9));
         assert!(item.hex_coords.is_some());
         let hc = item.hex_coords.unwrap();
         assert_eq!(hc[0].len(), 32);

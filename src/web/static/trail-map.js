@@ -240,14 +240,11 @@
     const rect = circle.getBoundingClientRect();
     const stageRect = this.stage.getBoundingClientRect();
     const hc = jobbie.hex_coords || [];
-    const slot = jobbie.slot_number == null ? "" :
-      `<p class="tooltip-meta">nmtb slot: ${escapeHtml(jobbie.slot_number)}</p>`;
     this.tooltip.innerHTML = `
       <h3>Jobbie #${escapeHtml(jobbie.number)} · ${escapeHtml(jobbie.snack)}</h3>
       <p class="tooltip-address" data-copy-address="${escapeHtml(jobbie.address)}"
          title="Click to copy">addr: ${escapeHtml(jobbie.address)}</p>
       <p class="tooltip-meta">x: ${escapeHtml(hexStrip(hc[0] || '0'))}, y: ${escapeHtml(hexStrip(hc[1] || '0'))}</p>
-      ${slot}
       <p class="tooltip-meta">${escapeHtml(jobbie.timestamp || "unknown time")}</p>
       <p class="tooltip-meta">feeder: ${escapeHtml(jobbie.feeder)}</p>
       <p class="tooltip-tale">${escapeHtml(jobbie.tale_preview || "")}</p>`;

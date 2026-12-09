@@ -2,7 +2,7 @@
 
 use clap::{Parser, Subcommand};
 use x0xling::interactive::{self, InteractiveConfig};
-use x0xling::net::autonomi::CliAutStore;
+use x0xling::net::autonomi::{CliAutStore, NetworkConfig, network_fingerprint};
 use x0xling::net::x0x::X0xClient;
 use x0xling::persist::SavedState;
 use x0xling::personality::corpus::CORPUS;
@@ -61,9 +61,12 @@ enum Commands {
     },
 }
 
-fn load_xophi() -> Xophi {
+fn load_xophi(network: &NetworkConfig) -> Xophi {
     let mut xophi = Xophi::new(PersonalityEngine::new(CORPUS), MachineAura::gather());
-    if let Some(saved) = SavedState::load() {
+    let fingerprint = network_fingerprint(network);
+    if let Some(saved) = SavedState::load()
+        && saved.network_id.as_deref() == Some(fingerprint.as_str())
+    {
         xophi.latest_jobbie_addr = saved.latest_jobbie_addr;
         xophi.jobbie_count = saved.jobbie_count;
     }
@@ -142,10 +145,13 @@ async fn build_interactive(preflight: Preflight, cli: &Cli) -> InteractiveConfig
     {
         warn_no_wallet = true;
     }
+    let network = NetworkConfig {
+        devnet_manifest: cli.devnet_manifest.clone(),
+    };
     InteractiveConfig {
         client: preflight.client,
         own_agent_id: preflight.agent_id,
-        xophi: load_xophi(),
+        xophi: load_xophi(&network),
         store: preflight.store,
         devnet_manifest: cli.devnet_manifest.clone(),
         warn_no_wallet,

@@ -239,8 +239,7 @@ impl NmtbClient {
     /// Discover recent trail heads from the NMTB.
     ///
     /// Reads the last 20 slots below the frontier, downloads each referenced
-    /// jobbie, and drops entries whose embedded `slot_number` does not match
-    /// the slot they were found in.
+    /// jobbie, and drops entries that do not parse as jobbies.
     pub async fn discover_trail_heads(
         &self,
         store: &dyn AutStore,
@@ -258,9 +257,6 @@ impl NmtbClient {
                 Ok(jobbie) => jobbie,
                 Err(_) => continue,
             };
-            if jobbie.slot_number != Some(index) {
-                continue;
-            }
             heads.push((index, target, jobbie));
         }
         Ok(heads)

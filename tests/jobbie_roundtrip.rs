@@ -85,7 +85,6 @@ async fn jobbie_roundtrip_and_trail() {
         "the first tale",
         Vec::new(),
         1,
-        None,
     );
     let first_json = first.to_pretty_json().expect("serialize first");
     let first_addr = store
@@ -98,9 +97,12 @@ async fn jobbie_roundtrip_and_trail() {
     let parsed: Jobbie = serde_json::from_slice(&downloaded).expect("parse first");
     assert_eq!(parsed.snack, "quantum spaghetti");
     assert!(parsed.previous_jobbies.is_empty());
-    assert_eq!(parsed.version, 2);
-    assert_eq!(parsed.slot_number, None);
-
+    assert_eq!(parsed.version, 3);
+    assert!(
+        !String::from_utf8(downloaded)
+            .unwrap()
+            .contains("slot_number")
+    );
     let second = Jobbie::new(
         "test-feeder",
         MachineAura::gather(),
@@ -108,10 +110,14 @@ async fn jobbie_roundtrip_and_trail() {
         "the second tale",
         vec![first_addr.clone()],
         2,
-        Some(1),
     );
     let second_addr = store
-        .upload_public(second.to_pretty_json().expect("serialize second").as_bytes())
+        .upload_public(
+            second
+                .to_pretty_json()
+                .expect("serialize second")
+                .as_bytes(),
+        )
         .await
         .expect("upload second jobbie");
 
