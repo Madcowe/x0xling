@@ -514,6 +514,15 @@
       clearInterval(state.trailPollTimer);
       state.trailPollTimer = null;
     }
+    if (state.trailMap) {
+      var newXophi = xophiTrailData(snapshot);
+      var curId = state.trailMap.data.xophi?.agent_id || null;
+      var newId = newXophi?.agent_id || null;
+      if (newId !== curId) {
+        state.trailMap.data.xophi = newXophi;
+        state.trailMap.render(state.trailMap.addresses);
+      }
+    }
   }
 
   function sendCommand(command) {
