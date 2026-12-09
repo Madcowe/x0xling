@@ -88,12 +88,6 @@
     })[name] || "Unhatched";
   }
 
-  function shortId(id) {
-    if (!id) return "—";
-    if (id.length <= 16) return id;
-    return `${id.slice(0, 8)}…${id.slice(-6)}`;
-  }
-
   function setConnection(status) {
     state.connected = status === "connected";
     elements.connection.className = `pill pill-${status}`;
@@ -367,10 +361,10 @@
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", `x0phi: ${stateLabel(snapshot?.state)}`);
     [
-      ["face", 60, 35, art.face],
-      ["body", 76, 75, art.body],
-      ["feet", 92, 105, art.feet],
-    ].forEach(([className, y, x, text]) => {
+      ["face", 130, 35, art.face],
+      ["body", 130, 75, art.body],
+      ["feet", 130, 105, art.feet],
+    ].forEach(([className, x, y, text]) => {
       const node = document.createElementNS("http://www.w3.org/2000/svg", "text");
       node.setAttribute("x", String(x));
       node.setAttribute("y", String(y));
@@ -423,10 +417,10 @@
     elements.statusPill.textContent = label;
     elements.stateText.textContent = label;
     elements.jobbieCount.textContent = String(snapshot.jobbie_count ?? 0);
-    elements.hostAgent.textContent = snapshot.host_agent ? shortId(snapshot.host_agent) : "—";
+    elements.hostAgent.textContent = snapshot.host_agent || "—";
     elements.hostAgent.title = snapshot.host_agent || "";
     if (snapshot.latest_jobbie_addr) {
-      elements.latestAddress.textContent = shortId(snapshot.latest_jobbie_addr);
+      elements.latestAddress.textContent = snapshot.latest_jobbie_addr;
       elements.latestAddress.title = snapshot.latest_jobbie_addr;
     } else {
       elements.latestAddress.textContent = "(none)";
@@ -479,7 +473,7 @@
       elements.feedGuidance.classList.add("warn");
     } else if (!snapshot.has_wallet) {
       elements.feedState.textContent = "wallet needed";
-      elements.feedGuidance.textContent = "To feed x0phi, either set SECRET_KEY in your environment, or MetaMask integration is coming soon.";
+      elements.feedGuidance.textContent = "To feed x0phi, set SECRET_KEY in your environment to configure a wallet.";
       elements.feedGuidance.classList.add("warn");
     } else {
       elements.feedState.textContent = state.feedPending ? "feeding…" : "ready";

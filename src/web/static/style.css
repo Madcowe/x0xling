@@ -304,8 +304,6 @@ h1::before { content: "✦ "; color: var(--accent); }
 }
 .cost-icon { margin-right: .4rem; }
 .wallet-area { display: flex; align-items: center; justify-content: flex-end; gap: .7rem; }
-.metamask { color: #f6851b; border-color: rgba(246, 133, 27, .35); }
-.metamask span { color: var(--muted); font-size: .62rem; }
 #cost-text.cost-error { color: var(--warn); }
 #cost-text.cost-ready { color: var(--success); }
 #feed-guidance.warn { color: var(--warn); }

@@ -3,33 +3,6 @@
 //! Axum serves the embedded frontend and a WebSocket feed of `AppCore`
 //! snapshots. All mutation goes through `AppCommand`, exactly like the TUI.
 //!
-//! # MetaMask / external-signer integration (future)
-//!
-//! **Feasibility: confirmed.** Autonomi's `antd` daemon supports a two-phase
-//! upload flow designed for browser wallets:
-//!
-//! 1. `POST /v1/data/prepare` → returns `payment_type`, amounts, contract
-//!    addresses (`payment_vault_address`, `payment_token_address`), and
-//!    `rpc_url` (Arbitrum One on mainnet).
-//! 2. Browser signs via MetaMask / ethers.js:
-//!    - wave_batch: `payForQuotes()` on the payment vault
-//!    - merkle: `payForMerkleTree2()` per batch entry
-//! 3. `POST /v1/upload/finalize` with tx hashes → upload completes.
-//!
-//! **What x0xling needs to add:**
-//! - `antd` running locally (currently only `ant` CLI via `CliAutStore`).
-//! - A new `AntdStore` implementing `AutStore` over `antd`'s REST API.
-//! - ethers.js (~150KB) in the frontend for MetaMask `BrowserProvider`.
-//! - Frontend wallet-connect flow + transaction signing UI.
-//! - A split upload path: prepare → sign in browser → finalize.
-//!
-//! **Current state:** cost estimates work without a wallet (`ant file cost`).
-//! When `SECRET_KEY` is unset, feed buttons are disabled and the UI shows
-//! guidance. The grayed-out "Connect MetaMask" button is a placeholder for
-//! the future integration. See the [external-signer guide][ext] for the
-//! full REST protocol.
-//!
-//! [ext]: https://docs.autonomi.com/developers/sdk/how-to-guides/use-external-signers-for-upload-payments
 
 pub mod assets;
 
