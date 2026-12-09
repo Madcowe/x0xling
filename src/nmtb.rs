@@ -296,6 +296,18 @@ pub fn slot_name(index: u64) -> String {
     format!("{NMTB_BASE_NAME}.{index}")
 }
 
+/// Derive the on-network pointer address for an NMTB slot, purely locally.
+///
+/// This is the XorName at which the final pointer for `x0phi.trail.<index>`
+/// lives. No network access needed — it is deterministic from the slot name.
+pub fn pointer_address_for_slot(index: u64) -> Result<[u8; 32], String> {
+    let name = slot_name(index);
+    let canonical = canonicalize(&name).map_err(|e| e.to_string())?;
+    let identity = derive_identity(&canonical).map_err(|e| e.to_string())?;
+    Ok(identity.address)
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

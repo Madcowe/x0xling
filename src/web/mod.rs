@@ -52,6 +52,7 @@ pub struct AppState {
     pub notify: broadcast::Sender<()>,
     pub http: reqwest::Client,
     pub booting: Mutex<()>,
+    pub(crate) pointer_cache: Mutex<std::collections::HashMap<String, Option<DatamapChunk>>>,
 }
 
 pub struct WebConfig {
@@ -100,6 +101,7 @@ pub async fn run(config: WebConfig) -> Result<(), String> {
         notify,
         http: reqwest::Client::new(),
         booting: Mutex::new(()),
+        pointer_cache: Mutex::new(std::collections::HashMap::new()),
     });
     serve(state, config.port).await
 }
@@ -119,6 +121,7 @@ pub async fn run_setup(config: WebSetupConfig) -> Result<(), String> {
         notify,
         http: reqwest::Client::new(),
         booting: Mutex::new(()),
+        pointer_cache: Mutex::new(std::collections::HashMap::new()),
     });
     serve(state, config.port).await
 }
@@ -264,8 +267,8 @@ struct TrailJobbie {
 }
 
 /// One constituent chunk of a jobbie's underlying data.
-#[derive(Serialize)]
-struct DatamapChunk {
+#[derive(Serialize, Clone)]
+pub(crate) struct DatamapChunk {
     address: String,
     coords: Option<[f64; 2]>,
     hex_coords: Option<[String; 2]>,
@@ -277,6 +280,8 @@ struct DatamapResponse {
     content: Vec<DatamapChunk>,
     /// Intermediate datamap chunk addresses (non-empty only for large files).
     datamap_chunks: Vec<DatamapChunk>,
+    /// NMTB pointer that names this jobbie, if found in the slot index.
+    pointer: Option<DatamapChunk>,
 }
 
 #[derive(Deserialize)]
@@ -294,6 +299,53 @@ fn datamap_chunk(address: &xor_name::XorName) -> DatamapChunk {
         hex_coords,
     }
 }
+fn pointer_chunk(address: [u8; 32]) -> DatamapChunk {
+    let address = hex::encode(address);
+    let coords = fold_hex_to_2d(&address);
+    let hex_coords = fold_hex_to_2d_hex(&address);
+    DatamapChunk {
+        address,
+        coords,
+        hex_coords,
+    }
+}
+
+/// Find the NMTB slot whose pointer targets `content_address`, if any.
+async fn find_pointer(
+    state: &AppState,
+    nmtb: &crate::nmtb::NmtbClient,
+    frontier: Option<u64>,
+    content_address: &str,
+) -> Option<DatamapChunk> {
+    if let Some(cached) = state
+        .pointer_cache
+        .lock()
+        .await
+        .get(content_address)
+        .cloned()
+    {
+        return cached;
+    }
+    let mut pointer = None;
+    if let Some(frontier) = frontier.filter(|frontier| *frontier > 0) {
+        if let Ok(slots) = nmtb.read_slots(0..frontier).await {
+            if let Some((slot, _)) = slots
+                .into_iter()
+                .find(|(_, target)| target == content_address)
+            {
+                pointer = crate::nmtb::pointer_address_for_slot(slot)
+                    .ok()
+                    .map(pointer_chunk);
+            }
+        }
+    }
+    state
+        .pointer_cache
+        .lock()
+        .await
+        .insert(content_address.to_string(), pointer.clone());
+    pointer
+}
 
 async fn api_trail_datamap(
     State(state): State<SharedCore>,
@@ -302,8 +354,12 @@ async fn api_trail_datamap(
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
-    let Some(nmtb) = core.lock().await.nmtb.get().cloned() else {
-        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Network not connected");
+    let (nmtb, frontier) = {
+        let guard = core.lock().await;
+        let Some(nmtb) = guard.nmtb.get().cloned() else {
+            return error_response(StatusCode::SERVICE_UNAVAILABLE, "Network not connected");
+        };
+        (nmtb, guard.nmtb_frontier)
     };
     let address = match ant_datamap::parse_address(&query.address) {
         Ok(address) => address,
@@ -332,13 +388,16 @@ async fn api_trail_datamap(
                 "error": "Datamap too large to resolve offline",
                 "content": [],
                 "datamap_chunks": [],
+                "pointer": null,
             }))
             .into_response();
         }
     };
+    let pointer = find_pointer(&state, &nmtb, frontier, &query.address).await;
     Json(DatamapResponse {
         content: addresses.content.iter().map(datamap_chunk).collect(),
         datamap_chunks: addresses.datamap_chunks.iter().map(datamap_chunk).collect(),
+        pointer,
     })
     .into_response()
 }

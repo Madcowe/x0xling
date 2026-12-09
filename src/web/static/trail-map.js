@@ -362,6 +362,16 @@
         "stroke-width": 1.5 * unit,
       }));
     }
+    if (data.pointer && data.pointer.coords) {
+      const [px, py] = [data.pointer.coords[0], 1 - data.pointer.coords[1]];
+      addConnection(data.pointer);
+      group.appendChild(svgEl("path", {
+        d: "M 0,-1 L 0.866,0.5 L -0.866,0.5 Z",
+        transform: `translate(${px},${py}) scale(${radius * 0.75})`,
+        class: "constituent-pointer",
+        "stroke-width": (1.5 * unit) / (radius * 0.75),
+      }));
+    }
 
     this.svg.appendChild(group);
   };

@@ -271,9 +271,10 @@ h1::before { content: "✦ "; color: var(--accent); }
 .legend-dot.newest { background: var(--success); }
 .legend-xophi { color: var(--accent); margin-right: .25rem; }
 .legend-dot.chunk { background: #4ecdc4; }
+.legend-dot.pointer { background: #ff6b6b; }
 .legend-hint { margin-left: auto; }
 
-.tooltip { position: absolute; z-index: 5; width: min(330px, 85%); padding: .75rem; border: 1px solid var(--accent); border-radius: 8px; background: rgba(22, 22, 40, .98); box-shadow: 0 8px 30px rgba(0,0,0,.45); pointer-events: none; font-size: .72rem; }
+.tooltip { position: absolute; z-index: 5; width: min(330px, 85%); padding: .75rem; border: 1px solid var(--accent); border-radius: 8px; background: rgba(22, 22, 40, .55); backdrop-filter: blur(2px); box-shadow: 0 8px 30px rgba(0,0,0,.45); pointer-events: none; font-size: .72rem; }
 .tooltip h3 { margin: 0 0 .35rem; color: var(--accent); font-size: .85rem; }
 .tooltip p { margin: .2rem 0; overflow-wrap: anywhere; }
 .tooltip .tooltip-address { color: var(--info); cursor: copy; pointer-events: auto; }
@@ -289,6 +290,7 @@ h1::before { content: "✦ "; color: var(--accent); }
 .constituent-line { stroke: #4ecdc4; opacity: .3; fill: none; }
 .constituent-chunk { fill: #4ecdc4; stroke: #141426; opacity: .85; }
 .constituent-datamap-chunk { fill: #f7b731; stroke: #141426; opacity: .85; }
+.constituent-pointer { fill: #ff6b6b; stroke: #141426; opacity: .85; }
 .trail-label { fill: var(--fg); font-family: var(--mono); pointer-events: none; }
 .xophi-marker { pointer-events: auto; cursor: pointer; }
 .xophi-pulse { fill: var(--accent); opacity: .25; animation: pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }
