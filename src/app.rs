@@ -585,6 +585,7 @@ impl AppCore {
                     }
                     let greeting = self.xophi.hatch(self.own_agent_id.clone());
                     self.hosting = true;
+                    self.tracker.host_agent = Some(self.own_agent_id.clone());
                     self.say(format!("x0phi: {greeting}"));
                     self.save_state();
                 }
@@ -760,10 +761,8 @@ impl AppCore {
                     );
                     self.publish(&arrival);
                     self.hosting = false;
-                    self.xophi.state = XophiState::Hopping {
-                        from_agent: self.own_agent_id.clone(),
-                        to_agent: Some(target.clone()),
-                    };
+                    self.xophi.state = XophiState::Unhatched;
+                    self.tracker.host_agent = Some(target.clone());
                     self.say(format!(
                         "~ x0phi hopped toward {} ({reason})",
                         short_id(&target)
