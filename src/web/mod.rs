@@ -77,6 +77,7 @@ fn router(state: SharedCore) -> Router {
         .route("/api/feed", post(api_feed))
         .route("/api/lure", post(api_lure))
         .route("/api/trail", get(api_trail))
+        .route("/api/trail/datamap", get(api_trail_datamap))
         .route("/api/cost", get(api_cost))
         .route("/api/deps", get(api_deps))
         .route("/api/deps/install-x0x", post(api_install_x0x))
@@ -262,6 +263,85 @@ struct TrailJobbie {
     previous_addresses: Vec<String>,
 }
 
+/// One constituent chunk of a jobbie's underlying data.
+#[derive(Serialize)]
+struct DatamapChunk {
+    address: String,
+    coords: Option<[f64; 2]>,
+    hex_coords: Option<[String; 2]>,
+}
+
+#[derive(Serialize)]
+struct DatamapResponse {
+    /// Content chunk addresses (the actual data pieces).
+    content: Vec<DatamapChunk>,
+    /// Intermediate datamap chunk addresses (non-empty only for large files).
+    datamap_chunks: Vec<DatamapChunk>,
+}
+
+#[derive(Deserialize)]
+struct DatamapQuery {
+    address: String,
+}
+
+fn datamap_chunk(address: &xor_name::XorName) -> DatamapChunk {
+    let address = format!("{address:x}");
+    let coords = fold_hex_to_2d(&address);
+    let hex_coords = fold_hex_to_2d_hex(&address);
+    DatamapChunk {
+        address,
+        coords,
+        hex_coords,
+    }
+}
+
+async fn api_trail_datamap(
+    State(state): State<SharedCore>,
+    Query(query): Query<DatamapQuery>,
+) -> Response {
+    let Some(core) = current_core(&state).await else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
+    };
+    let Some(nmtb) = core.lock().await.nmtb.get().cloned() else {
+        return error_response(StatusCode::SERVICE_UNAVAILABLE, "Network not connected");
+    };
+    let address = match ant_datamap::parse_address(&query.address) {
+        Ok(address) => address,
+        Err(e) => return error_response(StatusCode::BAD_REQUEST, format!("{e:#}")),
+    };
+    let chunk = match nmtb.client().chunk_get(&address.0).await {
+        Ok(Some(chunk)) => chunk,
+        Ok(None) => return error_response(StatusCode::NOT_FOUND, "Datamap chunk not found"),
+        Err(e) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                format!("fetching datamap chunk failed: {e:#}"),
+            );
+        }
+    };
+    let datamap = match ant_datamap::parse_datamap(&chunk.content) {
+        Ok(datamap) => datamap,
+        Err(e) => {
+            return error_response(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}"));
+        }
+    };
+    let addresses = match ant_datamap::resolve_without_network(datamap) {
+        Ok(addresses) => addresses,
+        Err(_) => {
+            return Json(json!({
+                "error": "Datamap too large to resolve offline",
+                "content": [],
+                "datamap_chunks": [],
+            }))
+            .into_response();
+        }
+    };
+    Json(DatamapResponse {
+        content: addresses.content.iter().map(datamap_chunk).collect(),
+        datamap_chunks: addresses.datamap_chunks.iter().map(datamap_chunk).collect(),
+    })
+    .into_response()
+}
 #[derive(Serialize)]
 struct TrailResponse {
     jobbies: Vec<TrailJobbie>,

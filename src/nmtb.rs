@@ -40,6 +40,10 @@ impl NmtbClient {
     pub fn from_client(client: Arc<Client>) -> Self {
         Self { client }
     }
+    /// Borrow the underlying Autonomi client for direct chunk operations.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
 
     /// Connect to Autonomi. With `devnet_manifest`, target the local devnet;
     /// otherwise the live network, using `SECRET_KEY` for paid writes.

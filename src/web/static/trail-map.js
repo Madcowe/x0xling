@@ -61,6 +61,8 @@
     this.panStart = null;
     this.pinchStart = null;
     this.hideTimer = null;
+    this.constituentCache = {};  // address → DatamapResponse
+    this.hoveredAddress = null;
     this.bind();
     this.render();
   }
@@ -292,6 +294,82 @@
   TrailMap.prototype.onMouseLeave = function () {
     if (this.coords) this.coords.hidden = true;
   };
+  TrailMap.prototype.fetchConstituents = function (jobbie) {
+    this.hoveredAddress = jobbie.address;
+    if (this.constituentCache[jobbie.address]) {
+      this.renderConstituents(jobbie);
+      return;
+    }
+    fetch("/api/trail/datamap?address=" + encodeURIComponent(jobbie.address))
+      .then((response) => {
+        if (!response.ok) throw new Error("constituents unavailable");
+        return response.json();
+      })
+      .then((data) => {
+        this.constituentCache[jobbie.address] = data;
+        if (this.hoveredAddress === jobbie.address) this.renderConstituents(jobbie);
+      })
+      .catch(() => {});
+  };
+
+  TrailMap.prototype.renderConstituents = function (jobbie) {
+    this.svg.querySelectorAll(".constituent-group").forEach((group) => group.remove());
+    const data = this.constituentCache[jobbie.address];
+    if (!data || !jobbie.coords) return;
+
+    const scale = Math.max(1, Math.min(this.svg.clientWidth || 1, this.svg.clientHeight || 1)) * this.zoom;
+    const unit = 1 / scale;
+    const radius = 8 * unit;
+    const stroke = 1.4 * unit;
+    const [jx, jy] = [jobbie.coords[0], 1 - jobbie.coords[1]];
+    const group = svgEl("g", { class: "constituent-group" });
+    const addConnection = (chunk) => {
+      if (!chunk.coords) return;
+      const [px, py] = [chunk.coords[0], 1 - chunk.coords[1]];
+      group.appendChild(svgEl("line", {
+        x1: jx,
+        y1: jy,
+        x2: px,
+        y2: py,
+        class: "constituent-line",
+        "stroke-width": stroke,
+      }));
+    };
+
+    for (const chunk of data.content || []) {
+      if (!chunk.coords) continue;
+      addConnection(chunk);
+      const [px, py] = [chunk.coords[0], 1 - chunk.coords[1]];
+      group.appendChild(svgEl("path", {
+        d: "M 0,-1 L 1,0 L 0,1 L -1,0 Z",
+        transform: `translate(${px},${py}) scale(${radius * 0.65})`,
+        class: "constituent-chunk",
+        "stroke-width": (1.5 * unit) / (radius * 0.65),
+      }));
+    }
+
+    for (const chunk of data.datamap_chunks || []) {
+      if (!chunk.coords) continue;
+      addConnection(chunk);
+      const [px, py] = [chunk.coords[0], 1 - chunk.coords[1]];
+      const r = radius * 0.8;
+      group.appendChild(svgEl("rect", {
+        x: px - r,
+        y: py - r,
+        width: r * 2,
+        height: r * 2,
+        class: "constituent-datamap-chunk",
+        "stroke-width": 1.5 * unit,
+      }));
+    }
+
+    this.svg.appendChild(group);
+  };
+
+  TrailMap.prototype.hideConstituents = function () {
+    this.hoveredAddress = null;
+    this.svg.querySelectorAll(".constituent-group").forEach((group) => group.remove());
+  };
 
   TrailMap.prototype.showXophiTooltip = function (xophiData, element) {
     this.cancelHide();
@@ -410,8 +488,15 @@
         label.textContent = `#${jobbie.number}`;
         group.appendChild(label);
       }
-      group.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showTooltip(jobbie, poo); });
-      group.addEventListener("mouseleave", () => { this.scheduleHide(); });
+      group.addEventListener("mouseenter", () => {
+        if (this.coords) this.coords.hidden = true;
+        this.showTooltip(jobbie, poo);
+        this.fetchConstituents(jobbie);
+      });
+      group.addEventListener("mouseleave", () => {
+        this.scheduleHide();
+        this.hideConstituents();
+      });
       points.appendChild(group);
     });
     this.svg.appendChild(points);
@@ -447,6 +532,11 @@
       marker.addEventListener("mouseenter", () => { if (this.coords) this.coords.hidden = true; this.showXophiTooltip(this.data.xophi, marker); });
       marker.addEventListener("mouseleave", () => { this.scheduleHide(); });
       this.svg.appendChild(marker);
+    }
+
+    if (this.hoveredAddress && this.constituentCache[this.hoveredAddress]) {
+      const hovered = jobbies.find((jobbie) => jobbie.address === this.hoveredAddress);
+      if (hovered) this.renderConstituents(hovered);
     }
 
     const hasJobs = jobbies.length > 0;

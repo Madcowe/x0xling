@@ -891,6 +891,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant-datamap"
+version = "0.1.0"
+dependencies = [
+ "ant-core",
+ "ant-fold",
+ "bincode",
+ "bytes",
+ "clap",
+ "eyre",
+ "hex",
+ "rmp-serde",
+ "self_encryption",
+ "serde_json",
+ "tokio",
+ "xor_name",
+]
+
+[[package]]
 name = "ant-fold"
 version = "0.1.0"
 dependencies = [
@@ -8288,6 +8306,7 @@ name = "x0xling"
 version = "0.1.0"
 dependencies = [
  "ant-core",
+ "ant-datamap",
  "ant-fold",
  "ant-name",
  "ant-protocol",
