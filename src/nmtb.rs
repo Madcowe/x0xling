@@ -307,7 +307,6 @@ pub fn pointer_address_for_slot(index: u64) -> Result<[u8; 32], String> {
     Ok(identity.address)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

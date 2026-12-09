@@ -177,6 +177,9 @@ impl Xophi {
 
     /// React to a lure. Returns the reaction line.
     pub fn receive_lure(&mut self, bait: &str, vars: &[(&str, String)]) -> String {
+        if let XophiState::Visiting { attention, .. } = &mut self.state {
+            attention.lure_drain();
+        }
         let mut vars = vars.to_vec();
         vars.push(("bait", bait.to_string()));
         self.generate("lure_reactions", &vars)
@@ -425,6 +428,15 @@ mod tests {
         let reply = x.receive_chat("hello little one", &vars());
         assert!(!reply.is_empty());
         assert_eq!(x.attention_pct(), 100);
+    }
+
+    #[test]
+    fn lure_drains_attention() {
+        let mut x = xophi();
+        x.hatch("host".into());
+        assert_eq!(x.attention_pct(), 100);
+        x.receive_lure("shiny electrons", &vars());
+        assert_eq!(x.attention_pct(), 85);
     }
 
     #[test]

@@ -224,10 +224,8 @@ impl AppCore {
         let current_fp = network_fingerprint(&NetworkConfig {
             devnet_manifest: devnet_manifest.clone(),
         });
-        let network_match = saved
-            .as_ref()
-            .and_then(|s| s.network_id.as_deref())
-            == Some(current_fp.as_str());
+        let network_match =
+            saved.as_ref().and_then(|s| s.network_id.as_deref()) == Some(current_fp.as_str());
         let saved_addr = if network_match {
             saved.as_ref().and_then(|s| s.latest_jobbie_addr.clone())
         } else {
@@ -238,9 +236,14 @@ impl AppCore {
         } else {
             None
         };
-        let outcome =
-            listen_before_hatch(&client, &own_agent_id, &mut message_log, &mut tracker, saved_addr)
-                .await;
+        let outcome = listen_before_hatch(
+            &client,
+            &own_agent_id,
+            &mut message_log,
+            &mut tracker,
+            saved_addr,
+        )
+        .await;
 
         let hosting = outcome.decision == HatchDecision::Host;
         let mut boot_lines = Vec::new();
@@ -418,7 +421,8 @@ impl AppCore {
                             Some(store) => {
                                 match nmtb.discover_trail_heads(store, None).await.ok() {
                                     Some((frontier, heads)) => (
-                                        heads.into_iter()
+                                        heads
+                                            .into_iter()
                                             .max_by_key(|(slot, _, _)| *slot)
                                             .map(|(_, address, _)| address),
                                         Some(frontier),
@@ -889,9 +893,7 @@ impl AppCore {
                     );
                 }
                 if self.nmtb_connecting {
-                    return Err(
-                        "trail index is still connecting — try again in a moment.".into(),
-                    );
+                    return Err("trail index is still connecting — try again in a moment.".into());
                 }
                 let feeder = self.own_agent_id.clone();
                 match self.handle_feed(feeder, snack.to_string()).await {
@@ -944,11 +946,9 @@ impl AppCore {
                         // Stale saved address. Try the NMTB-discovered head.
                         let fallback = match self.nmtb.get() {
                             Some(nmtb) => {
-                                let discovered =
-                                    nmtb.discover_trail_heads(store, None).await.ok();
+                                let discovered = nmtb.discover_trail_heads(store, None).await.ok();
                                 if let Some((frontier, _)) = &discovered {
-                                    self.nmtb_frontier =
-                                        self.nmtb_frontier.max(Some(*frontier));
+                                    self.nmtb_frontier = self.nmtb_frontier.max(Some(*frontier));
                                 }
                                 discovered
                                     .and_then(|(_, heads)| {

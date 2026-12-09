@@ -49,6 +49,9 @@ impl AttentionMeter {
         self.value = (self.value + 25.0).clamp(0.0, 100.0);
         self.chat_diminish = 0;
     }
+    pub fn lure_drain(&mut self) {
+        self.value = (self.value - 15.0).clamp(0.0, 100.0);
+    }
 
     pub fn is_bored(&self) -> bool {
         self.value <= 0.0
@@ -99,5 +102,19 @@ mod tests {
         meter.value = 0.0;
         meter.chat_boost();
         assert_eq!(meter.value, 12.0);
+    }
+
+    #[test]
+    fn lure_drain_subtracts() {
+        let mut meter = AttentionMeter::with_value(50.0);
+        meter.lure_drain();
+        assert_eq!(meter.value, 35.0);
+        meter.lure_drain();
+        assert_eq!(meter.value, 20.0);
+        meter.lure_drain();
+        assert_eq!(meter.value, 5.0);
+        meter.lure_drain();
+        assert_eq!(meter.value, 0.0); // clamped
+        assert!(meter.is_bored());
     }
 }
