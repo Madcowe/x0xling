@@ -171,3 +171,11 @@ do not affect the new chain; keep them for possible recovery.
   `x0xling/orphan-jobbies/` in the platform data directory. There is no
   automatic retry — re-feed or upload the file once the network is healthy.
 - `x0xd` must be running (`x0x start`) for all commands.
+
+## License
+
+Copyright (c) 2026 x0xling.
+
+This project is licensed under the [MIT License](LICENSE). Third-party
+dependency notices for binary distributions are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

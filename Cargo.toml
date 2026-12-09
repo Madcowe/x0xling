@@ -3,6 +3,7 @@ name = "x0xling"
 version = "0.1.0"
 edition = "2024"
 description = "x0phi the wandering zocksling — a x0xling"
+license = "MIT"
 
 [[bin]]
 name = "x0xling"
