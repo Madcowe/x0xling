@@ -410,7 +410,7 @@
     const scale = Math.max(1, Math.min(this.svg.clientWidth || 1, this.svg.clientHeight || 1)) * this.zoom;
     const unit = 1 / scale;
     const radius = 8 * unit;
-    const stroke = 1.4 * unit;
+    const stroke = 1.8 * unit;
     const fontSize = 12 * unit;
 
     // Explicit SVG lines at fixed Morton-aligned spacing — no <pattern>, no
@@ -457,6 +457,7 @@
             y2: 1 - previous.coords[1],
             class: merge ? "trail-link trail-link-merge" : "trail-link",
             "stroke-width": stroke,
+            "stroke-linecap": "round",
             "stroke-dasharray": merge ? `${stroke * 4} ${stroke * 3}` : "none",
           }));
         } else {
@@ -478,6 +479,7 @@
             y2,
             class: "trail-link trail-link-broken",
             "stroke-width": stroke,
+            "stroke-linecap": "round",
             "stroke-dasharray": `${stroke * 2} ${stroke * 2}`,
           }));
         }

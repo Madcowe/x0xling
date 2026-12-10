@@ -284,9 +284,9 @@ h1::before { content: "✦ "; color: var(--accent); }
 .trail-jobbie { cursor: pointer; transition: opacity .2s; }
 .trail-jobbie.new { animation: jobbieIn .35s cubic-bezier(.2, .9, .3, 1.3); }
 @keyframes jobbieIn { from { opacity: 0; } to { opacity: 1; } }
-.trail-link { stroke: var(--muted); opacity: .48; fill: none; }
-.trail-link-broken { stroke: var(--muted); opacity: .28; fill: none; }
-.trail-link-merge { stroke: var(--accent); opacity: .72; }
+.trail-link { stroke: var(--fg); opacity: .62; fill: none; stroke-linecap: round; }
+.trail-link-broken { stroke: var(--muted); opacity: .45; fill: none; stroke-linecap: round; }
+.trail-link-merge { stroke: var(--accent); opacity: .85; }
 .constituent-group { pointer-events: none; }
 .constituent-line { stroke: #4ecdc4; opacity: .3; fill: none; }
 .constituent-chunk { fill: #4ecdc4; stroke: #141426; opacity: .85; }

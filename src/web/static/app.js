@@ -414,11 +414,28 @@
     }
   }
 
+  function renderJobbieCount() {
+    const data = state.trailData;
+    const count = Array.isArray(data?.jobbies) ? data.jobbies.length : 0;
+    if (!data || (data.checking && count === 0)) {
+      elements.jobbieCount.textContent = "…";
+      elements.jobbieCount.title = "Counting jobbies along the trail…";
+      return;
+    }
+    if (data.error && count === 0) {
+      elements.jobbieCount.textContent = "—";
+      elements.jobbieCount.title = data.error;
+      return;
+    }
+    elements.jobbieCount.textContent = String(count);
+    elements.jobbieCount.title = `${count} ${count === 1 ? "jobbie" : "jobbies"} returned by the trail`;
+  }
+
   function renderStatus(snapshot) {
     const label = stateLabel(snapshot.state);
     elements.statusPill.textContent = label;
     elements.stateText.textContent = label;
-    elements.jobbieCount.textContent = String(snapshot.jobbie_count ?? 0);
+    renderJobbieCount();
     elements.hostAgent.textContent = snapshot.host_agent || "—";
     elements.hostAgent.title = snapshot.host_agent || "";
     if (snapshot.latest_jobbie_addr) {
@@ -498,6 +515,7 @@
         const checking = Boolean(snapshot.nmtb_connecting);
         const emptyData = { jobbies: [], xophi: xophiTrailData(snapshot), error: null, checking };
         state.trailData = emptyData;
+        renderJobbieCount();
         if (state.trailMap) state.trailMap.setData(emptyData);
       }
     }
@@ -672,6 +690,7 @@
       }
       state.trailLoaded = true;
       state.trailData = data;
+      renderJobbieCount();
       if (state.trailMap) state.trailMap.setData(data);
     } catch (error) {
       const errorData = {
@@ -681,6 +700,7 @@
         checking: false,
       };
       state.trailData = errorData;
+      renderJobbieCount();
       if (state.trailMap) state.trailMap.setData(errorData);
     } finally {
       state.trailLoading = false;
