@@ -442,7 +442,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     let Some(core) = current_core(&state).await else {
         return error_response(StatusCode::SERVICE_UNAVAILABLE, "Setup in progress");
     };
-    let (store, address, nmtb_head, nmtb_connecting, explicit_address, xophi) = {
+    let (store, address, nmtb_heads, nmtb_connecting, explicit_address, xophi) = {
         let guard = core.lock().await;
         let explicit_address = query
             .address
@@ -460,7 +460,7 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
         (
             guard.store.clone(),
             address,
-            guard.nmtb_trail_head.clone(),
+            guard.nmtb_heads.clone(),
             guard.nmtb_connecting,
             explicit_address,
             TrailXophi {
@@ -472,20 +472,9 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
     };
 
     // Only an address the user explicitly asked for should surface fetch
-    // errors. Auto-resolved addresses (saved/latest/NMTB-discovered) can be
-    // stale on a fresh live run; a missing jobbie means "no jobbies yet".
+    // errors. Auto-resolved addresses can be stale on a fresh live run.
     let suppress_fetch_error = !explicit_address;
-    let checking = address.is_none() && nmtb_connecting;
 
-    let Some(address) = address else {
-        return Json(TrailResponse {
-            jobbies: Vec::new(),
-            xophi,
-            error: None,
-            checking,
-        })
-        .into_response();
-    };
     let Some(store) = store else {
         return Json(TrailResponse {
             jobbies: Vec::new(),
@@ -496,19 +485,39 @@ async fn api_trail(State(state): State<SharedCore>, Query(query): Query<TrailQue
         .into_response();
     };
 
+    // With no explicit address, the cached NMTB heads are authoritative.
+    // If the scan is still running, return `checking: true` immediately so
+    // the UI shows "Checking…" rather than racing a single-address fetch that
+    // the full multi-head result will supersede anyway.
+    if !explicit_address {
+        if nmtb_connecting && nmtb_heads.is_empty() {
+            return Json(TrailResponse {
+                jobbies: Vec::new(),
+                xophi,
+                error: None,
+                checking: true,
+            })
+            .into_response();
+        }
+        if !nmtb_heads.is_empty() {
+            return trail_response(&xophi, jobbie::build_full_trail(&store, &nmtb_heads).await);
+        }
+    }
+
+    // Explicit address, or NMTB unavailable and nmtb_heads empty: single-lineage walk.
+    let Some(address) = address else {
+        return Json(TrailResponse {
+            jobbies: Vec::new(),
+            xophi,
+            error: None,
+            checking: false,
+        })
+        .into_response();
+    };
+
     match jobbie::fetch_trail(&store, &address).await {
         Ok(trail) => trail_response(&xophi, trail),
-        Err(_) if suppress_fetch_error => {
-            // Auto-resolved address failed. Try NMTB-discovered head if different.
-            if let Some(fallback) = nmtb_head.filter(|head| head != &address) {
-                match jobbie::fetch_trail(&store, &fallback).await {
-                    Ok(trail) => trail_response(&xophi, trail),
-                    Err(_) => empty_trail_response(&xophi),
-                }
-            } else {
-                empty_trail_response(&xophi)
-            }
-        }
+        Err(_) if suppress_fetch_error => empty_trail_response(&xophi),
         Err(e) => Json(TrailResponse {
             jobbies: Vec::new(),
             xophi,

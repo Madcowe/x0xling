@@ -50,8 +50,9 @@ pub struct AppCore {
     pub nmtb: Arc<OnceCell<crate::nmtb::NmtbClient>>,
     pub nmtb_connecting: bool,
     pub nmtb_trail_head: Option<String>,
-    pub devnet_manifest: Option<PathBuf>,
     pub nmtb_frontier: Option<u64>,
+    pub nmtb_heads: Vec<(u64, String, crate::jobbie::Jobbie)>,
+    pub devnet_manifest: Option<PathBuf>,
     pub log: VecDeque<String>,
     pub message_log: MessageLog,
     pub tracker: HostTracker,
@@ -280,8 +281,9 @@ impl AppCore {
             nmtb: Arc::new(OnceCell::new()),
             nmtb_connecting: true,
             nmtb_trail_head: None,
-            devnet_manifest,
             nmtb_frontier: saved_frontier,
+            nmtb_heads: Vec::new(),
+            devnet_manifest,
             log: VecDeque::new(),
             message_log,
             tracker,
@@ -417,20 +419,18 @@ impl AppCore {
                     Ok(nmtb) => {
                         // Slow NMTB scan runs before the trail index is marked
                         // ready so the UI's "checking" state covers the wait.
-                        let (head, discovered_frontier) = match &store {
-                            Some(store) => {
-                                match nmtb.discover_trail_heads(store, None).await.ok() {
-                                    Some((frontier, heads)) => (
-                                        heads
-                                            .into_iter()
-                                            .max_by_key(|(slot, _, _)| *slot)
-                                            .map(|(_, address, _)| address),
-                                        Some(frontier),
-                                    ),
-                                    None => (None, None),
+                        let (head, heads, discovered_frontier) = match &store {
+                            Some(store) => match nmtb.discover_all_heads(store).await.ok() {
+                                Some((frontier, heads)) => {
+                                    let head = heads
+                                        .iter()
+                                        .max_by_key(|(slot, _, _)| *slot)
+                                        .map(|(_, address, _)| address.clone());
+                                    (head, heads, Some(frontier))
                                 }
-                            }
-                            None => (None, None),
+                                None => (None, Vec::new(), None),
+                            },
+                            None => (None, Vec::new(), None),
                         };
                         let saved_to_check = {
                             let guard = app.lock().await;
@@ -455,6 +455,7 @@ impl AppCore {
                             guard.xophi.jobbie_count = 0;
                             guard.save_state();
                         }
+                        guard.nmtb_heads = heads;
                         guard.nmtb_trail_head = head;
                         guard.nmtb_connecting = false;
                         guard.say(String::from("~ trail index connected."));
@@ -554,8 +555,10 @@ impl AppCore {
                 }
                 self.tracker.observe(&message);
                 self.last_heartbeat_seen = Some(now_ms());
-                // Catch up if we missed a JobbieBorn.
-                if !self.hosting && self.tracker.jobbie_count > self.xophi.jobbie_count {
+                // Catch up if we missed a JobbieBorn. Adopt the host's
+                // authoritative count even when it is lower (fixes legacy
+                // gossip-echo inflation).
+                if !self.hosting && self.tracker.jobbie_count != self.xophi.jobbie_count {
                     if let Some(addr) = self.tracker.latest_jobbie_addr.clone()
                         && valid_address(&addr)
                     {
@@ -639,7 +642,8 @@ impl AppCore {
                 && valid_address(autonomi_addr) =>
             {
                 self.xophi.latest_jobbie_addr = Some(autonomi_addr.clone());
-                self.xophi.jobbie_count = self.xophi.jobbie_count.saturating_add(1);
+                // Count is adopted from the host heartbeat, never incremented
+                // from gossip echoes.
                 self.save_state();
                 self.notify_change();
                 self.say(format!(
@@ -802,7 +806,6 @@ impl AppCore {
         snack: String,
         tale: String,
     ) {
-        let clone_start_addr = xophi.latest_jobbie_addr.clone();
         let cost_client = store.clone();
         let outcome = jobbie::create_and_store_jobbie(
             store.as_ref().map(|s| s as &dyn AutStore),
@@ -816,26 +819,31 @@ impl AppCore {
         .await;
 
         let mut guard = app.lock().await;
-        let new_addr = xophi.latest_jobbie_addr.clone();
-        if new_addr != clone_start_addr {
-            // A new jobbie was stored — apply its address and increment the LIVE count.
-            guard.xophi.latest_jobbie_addr = new_addr;
-            guard.xophi.jobbie_count = guard.xophi.jobbie_count.saturating_add(1);
-        }
         match &outcome {
-            JobbieOutcome::Stored { celebration, .. } => {
+            JobbieOutcome::Stored {
+                jobbie,
+                address,
+                nmtb_slot,
+                ..
+            } => {
+                guard.xophi.latest_jobbie_addr = Some(address.clone());
+                guard.xophi.jobbie_count = guard.xophi.jobbie_count.saturating_add(1);
+                let vars = guard.xophi.telemetry.jobbie_vars();
+                let (_, celebration) = guard.xophi.record_jobbie(
+                    address.clone(),
+                    &jobbie.snack,
+                    &jobbie.digestion_tale,
+                    &vars,
+                );
                 guard.say(format!("x0phi: {celebration}"));
-                if let Some(addr) = outcome.address() {
-                    let count = guard.xophi.jobbie_count;
-                    guard.say(format!("~ jobbie #{count} stored: {addr}"));
-                }
-                if let JobbieOutcome::Stored {
-                    nmtb_slot: Some(slot),
-                    ..
-                } = &outcome
-                {
+                let count = guard.xophi.jobbie_count;
+                guard.say(format!("~ jobbie #{count} stored: {address}"));
+                if let Some(slot) = nmtb_slot {
                     guard.say(format!("~ nmtb slot: {slot}"));
                     guard.nmtb_frontier = Some(slot + 1);
+                    guard
+                        .nmtb_heads
+                        .push((*slot, address.clone(), jobbie.clone()));
                 }
             }
             JobbieOutcome::Orphaned { warning, path, .. } => {
@@ -921,52 +929,34 @@ impl AppCore {
             }
             AppCommand::Trail { address } => {
                 let explicit = address.filter(|a| !a.trim().is_empty());
-                let auto = explicit.is_none();
-                let mut address = explicit.or_else(|| self.xophi.latest_jobbie_addr.clone());
-                if address.is_none()
-                    && let (Some(nmtb), Some(store)) = (self.nmtb.get(), &self.store)
-                {
-                    if let Some((frontier, heads)) =
-                        nmtb.discover_trail_heads(store, None).await.ok()
-                    {
-                        self.nmtb_frontier = self.nmtb_frontier.max(Some(frontier));
-                        address = heads
-                            .into_iter()
-                            .max_by_key(|(slot, _, _)| *slot)
-                            .map(|(_, address, _)| address);
-                    }
-                }
-                let address = address.ok_or_else(|| "no jobbie address known yet.".to_string())?;
                 let store = self.store.as_ref().ok_or_else(|| {
                     "the Autonomi portal is closed (ant CLI unavailable).".to_string()
                 })?;
-                let mut trail = match jobbie::fetch_trail(store, &address).await {
-                    Ok(trail) => trail,
-                    Err(e) if auto => {
-                        // Stale saved address. Try the NMTB-discovered head.
-                        let fallback = match self.nmtb.get() {
-                            Some(nmtb) => {
-                                let discovered = nmtb.discover_trail_heads(store, None).await.ok();
-                                if let Some((frontier, _)) = &discovered {
-                                    self.nmtb_frontier = self.nmtb_frontier.max(Some(*frontier));
-                                }
-                                discovered
-                                    .and_then(|(_, heads)| {
-                                        heads.into_iter().max_by_key(|(slot, _, _)| *slot)
-                                    })
-                                    .map(|(_, addr, _)| addr)
-                                    .filter(|addr| addr != &address)
+                let mut trail = if let Some(address) = explicit {
+                    jobbie::fetch_trail(store, &address)
+                        .await
+                        .map_err(|e| format!("trail error: {e}"))?
+                } else if !self.nmtb_heads.is_empty() {
+                    jobbie::build_full_trail(store, &self.nmtb_heads).await
+                } else {
+                    let address = self
+                        .xophi
+                        .latest_jobbie_addr
+                        .clone()
+                        .or_else(|| self.nmtb_trail_head.clone())
+                        .ok_or_else(|| "no jobbie address known yet.".to_string())?;
+                    match jobbie::fetch_trail(store, &address).await {
+                        Ok(trail) => trail,
+                        Err(e) => {
+                            // Stale saved address: try the NMTB head if different.
+                            match self.nmtb_trail_head.clone().filter(|head| head != &address) {
+                                Some(fallback) => jobbie::fetch_trail(store, &fallback)
+                                    .await
+                                    .map_err(|e| format!("trail error: {e}"))?,
+                                None => return Err(format!("trail error: {e}")),
                             }
-                            None => None,
-                        };
-                        match fallback {
-                            Some(fallback) => jobbie::fetch_trail(store, &fallback)
-                                .await
-                                .map_err(|e| format!("trail error: {e}"))?,
-                            None => return Err(format!("trail error: {e}")),
                         }
                     }
-                    Err(e) => return Err(format!("trail error: {e}")),
                 };
                 trail.reverse();
                 let text = jobbie::format_trail_human(&trail);

@@ -251,42 +251,41 @@ pub async fn create_and_store_jobbie(
     };
 
     let nmtb_slot = match nmtb {
-        Some(nmtb) => nmtb.append_slot(&address, None).await.ok(),
+        Some(nmtb) => match nmtb.append_slot(&address, None).await {
+            Ok(slot) => Some(slot),
+            Err(e) => {
+                eprintln!("warning: NMTB append failed for {address}: {e}");
+                None
+            }
+        },
         None => None,
     };
-    finish_stored(
-        xophi,
-        jobbie,
-        address,
-        cost,
-        nmtb_slot,
-        snack,
-        digestion_tale,
-    )
+    finish_stored(jobbie, address, cost, nmtb_slot)
 }
 
 fn finish_stored(
-    xophi: &mut Xophi,
     jobbie: Jobbie,
     address: String,
     cost: Option<String>,
     nmtb_slot: Option<u64>,
-    snack: &str,
-    digestion_tale: &str,
 ) -> JobbieOutcome {
-    let (mut announcement, celebration) = xophi.record_jobbie(
-        address.clone(),
-        snack,
-        digestion_tale,
-        &xophi.telemetry.jobbie_vars(),
+    let preview = jobbie.digestion_tale.chars().take(100).collect();
+    let announcement = GossipMessage::new(
+        "",
+        crate::protocol::messages::MessageKind::JobbieBorn {
+            autonomi_addr: address.clone(),
+            snack: jobbie.snack.clone(),
+            tale_preview: preview,
+        },
     );
-    announcement.from_agent = String::new();
     JobbieOutcome::Stored {
         jobbie,
         address,
         cost,
         nmtb_slot,
-        celebration,
+        // The caller generates the celebration from the live xophi state
+        // after applying this jobbie's authoritative count and address.
+        celebration: String::new(),
         announcement,
     }
 }
@@ -353,6 +352,40 @@ pub async fn fetch_trail(
         trail.push((addr, jobbie));
     }
     Ok(trail)
+}
+
+/// Build the trail from all discovered NMTB heads.
+///
+/// Each head is an independent entry point. For each head, walk
+/// `previous_jobbies` links backward (reusing `fetch_trail`), deduplicating
+/// across heads. Returns all reachable jobbies, ordered newest-slot-first.
+pub async fn build_full_trail(
+    store: &dyn AutStore,
+    heads: &[(u64, String, Jobbie)],
+) -> Vec<(String, Jobbie)> {
+    let mut ordered: Vec<&(u64, String, Jobbie)> = heads.iter().collect();
+    ordered.sort_by_key(|(slot, _, _)| std::cmp::Reverse(*slot));
+
+    let mut trail = Vec::new();
+    let mut visited = std::collections::HashSet::new();
+    for (_, address, _) in ordered {
+        if visited.contains(address) {
+            continue;
+        }
+        match fetch_trail(store, address).await {
+            Ok(subtrail) => {
+                for (addr, jobbie) in subtrail {
+                    if visited.insert(addr.clone()) {
+                        trail.push((addr, jobbie));
+                    }
+                }
+            }
+            Err(_) => {
+                visited.insert(address.clone());
+            }
+        }
+    }
+    trail
 }
 
 /// Format a trail for human display (one block per jobbie).
@@ -578,6 +611,50 @@ mod tests {
             addrs,
             vec!["aa".repeat(32), "cc".repeat(32), "dd".repeat(32)]
         );
+    }
+
+    #[test]
+    fn full_trail_merges_independent_heads_and_skips_broken_parents() {
+        struct TwoRoots;
+        #[async_trait::async_trait]
+        impl AutStore for TwoRoots {
+            async fn upload_public(
+                &self,
+                _: &[u8],
+            ) -> Result<String, crate::net::autonomi::AutError> {
+                unreachable!()
+            }
+            async fn download(
+                &self,
+                address: &str,
+            ) -> Result<Vec<u8>, crate::net::autonomi::AutError> {
+                let broken = "ff".repeat(32);
+                let jobbie = if address == "aa".repeat(32) {
+                    Jobbie::new("f", MachineAura::gather(), "old root", "t", vec![broken], 1)
+                } else if address == "bb".repeat(32) {
+                    Jobbie::new("f", MachineAura::gather(), "new root", "t", vec![], 2)
+                } else {
+                    return Err(crate::net::autonomi::AutError("missing".into()));
+                };
+                Ok(jobbie.to_pretty_json().unwrap().into_bytes())
+            }
+        }
+        let heads = vec![
+            (
+                0,
+                "aa".repeat(32),
+                Jobbie::new("f", MachineAura::gather(), "old root", "t", vec![], 1),
+            ),
+            (
+                1,
+                "bb".repeat(32),
+                Jobbie::new("f", MachineAura::gather(), "new root", "t", vec![], 2),
+            ),
+        ];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let trail = runtime.block_on(build_full_trail(&TwoRoots, &heads));
+        let addrs: Vec<&str> = trail.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(addrs, vec!["bb".repeat(32), "aa".repeat(32)]);
     }
 
     #[test]

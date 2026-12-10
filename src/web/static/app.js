@@ -14,6 +14,7 @@
     trailAddress: null,
     trailLoaded: false,
     trailLoading: false,
+    trailPending: false,
     nmtbReady: false,
     nmtbConnecting: false,
     trailPollTimer: null,
@@ -500,9 +501,12 @@
     const nmtbReady = Boolean(snapshot.nmtb_ready);
     const nmtbConnecting = Boolean(snapshot.nmtb_connecting);
     if (nmtbReady !== state.nmtbReady || nmtbConnecting !== state.nmtbConnecting) {
+      const wasConnecting = state.nmtbConnecting;
       state.nmtbReady = nmtbReady;
       state.nmtbConnecting = nmtbConnecting;
-      // Trail index state changed: re-run discovery even with no local address.
+      // When NMTB finishes scanning (connecting→done) the full multi-head trail
+      // is now available; force a reload even if a single address was already shown.
+      if (wasConnecting && !nmtbConnecting) state.trailLoaded = false;
       if (!state.trailAddress) state.trailLoaded = false;
       if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
     }
@@ -646,8 +650,13 @@
   }
 
   async function loadTrail(manual) {
-    if (state.trailLoading) return;
+    if (state.trailLoading) {
+      // A fetch is in progress; mark that another is needed once it finishes.
+      state.trailPending = true;
+      return;
+    }
     state.trailLoading = true;
+    state.trailPending = false;
     elements.trailRefresh.disabled = true;
     try {
       // Let the server resolve saved/NMTB auto-addresses so a stale address
@@ -670,6 +679,8 @@
     } finally {
       state.trailLoading = false;
       elements.trailRefresh.disabled = false;
+      // If a reload was requested while we were in-flight, run it now.
+      if (state.trailPending) loadTrail(false);
     }
   }
 

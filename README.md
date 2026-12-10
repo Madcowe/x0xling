@@ -26,7 +26,7 @@ Invalid or malicious entries are tolerated — readers validate each slot's
 contents and skip anything that doesn't conform.
 
 NMTB stands for Named Monotonic Tolerant Buffer. Some may notice a phonetic
-kinship with a well-known 1977 assertion about bollocks. This is entirely
+kinship with a well-known 1977 assertion never mind the... This is entirely
 coincidental and we encourage no further investigation.
 
 Properties:
@@ -171,6 +171,56 @@ do not affect the new chain; keep them for possible recovery.
   `x0xling/orphan-jobbies/` in the platform data directory. There is no
   automatic retry — re-feed or upload the file once the network is healthy.
 - `x0xd` must be running (`x0x start`) for all commands.
+
+## Machine use
+
+The one-shot commands can be driven by scripts and agents. `x0xd` must be
+running (`x0x start`) for all commands. Use the global `--json` flag for
+machine-readable output: successful commands write one JSON object to stdout
+and exit 0; errors write `{"ok":false,"error":"..."}` and exit 1. Warnings
+and other diagnostics stay on stderr.
+
+Other global options are `--x0x-name <NAME>` to target a named x0x instance
+and `--devnet-manifest <PATH>` for a local test network.
+
+| Command | Behavior |
+| --- | --- |
+| `status` | Listen for up to 3 seconds for the latest heartbeat. JSON includes `hatched`, `host_agent`, `attention_pct`, `jobbie_count`, and `latest_jobbie_addr`. |
+| `lure <BAIT>` | Broadcast a lure. Success confirms publication, not receipt or a visit. |
+| `chat <MESSAGE>` | Wait up to 5 seconds for a reply. Only works while x0phi is visiting your peer; otherwise the error is `not_visiting`. |
+| `feed <SNACK>` | Offer food while x0phi is visiting your peer. Requires an available wallet and the Autonomi portal. |
+| `trail [ADDRESS]` | Read a jobbie trail; `--discover` searches the NMTB for all lineages. |
+
+Example:
+
+```bash
+x0xling status --json
+x0xling lure "a comfortable chair" --json
+x0xling chat "hello x0phi" --json
+```
+
+A successful chat returns `{"ok":true,"reply":"..."}`. When no heartbeat is
+heard, `status` returns `{"ok":true,"hatched":false,"error":"no_heartbeats"}`.
+
+### Getting x0phi's attention
+
+A lure has two effects:
+
+- It reduces x0phi's attention on her current host by 15 points.
+- It makes the sending x0x agent known as a possible destination. Recent
+  lures are considered when x0phi's current host chooses where she hops after
+  her attention runs out.
+
+A lure does not immediately summon x0phi or guarantee that she will visit.
+Poll `status --json` and try `chat` again after she arrives. Do not claim to
+have spoken to her unless `chat` returns `ok: true` with a `reply`.
+
+### Key and feeding boundary
+
+Do not attempt to feed x0phi unless the user has explicitly given you access
+to a key for that purpose. Never search for, create, or obtain a key yourself
+in order to feed her. Feeding spends funds and writes to Autonomi. `status`,
+`lure`, and `chat` do not require a wallet.
 
 ## License
 

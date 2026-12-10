@@ -265,6 +265,30 @@ impl NmtbClient {
         }
         Ok((frontier, heads))
     }
+
+    /// Discover all trail heads from slot 0 to the frontier.
+    ///
+    /// Unlike `discover_trail_heads`, which reads only the last 20 slots,
+    /// this scans from the beginning. Intended for startup caching.
+    pub async fn discover_all_heads(
+        &self,
+        store: &dyn AutStore,
+    ) -> Result<(u64, Vec<(u64, String, Jobbie)>), String> {
+        let frontier = self.find_frontier(None).await?;
+        let mut heads = Vec::new();
+        for (index, target) in self.read_slots(0..frontier).await? {
+            let bytes = match store.download(&target).await {
+                Ok(bytes) => bytes,
+                Err(_) => continue,
+            };
+            let jobbie = match parse_jobbie(&bytes) {
+                Ok(jobbie) => jobbie,
+                Err(_) => continue,
+            };
+            heads.push((index, target, jobbie));
+        }
+        Ok((frontier, heads))
+    }
 }
 
 /// Recover a validated head for startup. Invalid or unreachable pointers

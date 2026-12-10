@@ -323,7 +323,10 @@ impl Xophi {
         )
     }
 
-    /// Record a freshly born jobbie and build its gossip announcement.
+    /// Build a newborn jobbie's gossip announcement and celebration.
+    ///
+    /// Chain state (`latest_jobbie_addr`, `jobbie_count`) is owned by
+    /// `AppCore::create_jobbie`; this method must not mutate it.
     pub fn record_jobbie(
         &mut self,
         autonomi_addr: String,
@@ -331,23 +334,18 @@ impl Xophi {
         tale: &str,
         vars: &[(&str, String)],
     ) -> (GossipMessage, String) {
-        self.latest_jobbie_addr = Some(autonomi_addr.clone());
-        self.jobbie_count = self.jobbie_count.saturating_add(1);
         let preview: String = tale.chars().take(100).collect();
         let announcement = GossipMessage::new(
             "",
             MessageKind::JobbieBorn {
-                autonomi_addr,
+                autonomi_addr: autonomi_addr.clone(),
                 snack: snack.to_string(),
                 tale_preview: preview,
             },
         );
         let mut vars = vars.to_vec();
         vars.push(("jobbie_count", self.jobbie_count.to_string()));
-        vars.push((
-            "address",
-            self.latest_jobbie_addr.clone().unwrap_or_default(),
-        ));
+        vars.push(("address", autonomi_addr));
         vars.push(("snack", snack.to_string()));
         let celebration = self.generate("jobbie_celebrations", &vars);
         (announcement, celebration)
@@ -483,12 +481,12 @@ mod tests {
     }
 
     #[test]
-    fn record_jobbie_increments_chain() {
+    fn record_jobbie_builds_announcement_without_mutating_chain() {
         let mut x = xophi();
         let (announcement, celebration) =
             x.record_jobbie("ab12".into(), "spaghetti", "a tale", &vars());
-        assert_eq!(x.jobbie_count, 1);
-        assert_eq!(x.latest_jobbie_addr.as_deref(), Some("ab12"));
+        assert_eq!(x.jobbie_count, 0);
+        assert_eq!(x.latest_jobbie_addr, None);
         assert!(!celebration.is_empty());
         match announcement.kind {
             MessageKind::JobbieBorn { autonomi_addr, .. } => {

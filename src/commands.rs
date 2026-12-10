@@ -287,17 +287,19 @@ pub async fn trail(
 
     let mut address = address.filter(|a| !a.trim().is_empty());
     let mut discovered_heads = None;
+    let mut full_trail = None;
     if (address.is_none() || discover)
         && let Some(nmtb) = nmtb
     {
-        if let Ok((_frontier, heads)) = nmtb.discover_trail_heads(store, None).await {
-            discovered_heads = Some(heads.clone());
+        if let Ok((_frontier, heads)) = nmtb.discover_all_heads(store).await {
             if address.is_none() {
+                full_trail = Some(crate::jobbie::build_full_trail(store, &heads).await);
                 address = heads
-                    .into_iter()
+                    .iter()
                     .max_by_key(|(slot, _, _)| *slot)
-                    .map(|(_, address, _)| address);
+                    .map(|(_, address, _)| address.clone());
             }
+            discovered_heads = Some(heads);
         }
     }
 
@@ -345,9 +347,12 @@ pub async fn trail(
         }
     };
 
-    let trail = match crate::jobbie::fetch_trail(store, &address).await {
-        Ok(trail) => trail,
-        Err(e) => return trail_error("fetch_failed", &e, json_output),
+    let trail = match full_trail {
+        Some(trail) => trail,
+        None => match crate::jobbie::fetch_trail(store, &address).await {
+            Ok(trail) => trail,
+            Err(e) => return trail_error("fetch_failed", &e, json_output),
+        },
     };
     if json_output {
         println!("{}", json!({ "ok": true, "trail": trail }));
