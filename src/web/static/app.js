@@ -14,6 +14,7 @@
     trailAddress: null,
     trailLoaded: false,
     trailLoading: false,
+    trailData: null,
     trailPending: false,
     nmtbReady: false,
     nmtbConnecting: false,
@@ -491,11 +492,13 @@
     if (latest !== state.trailAddress) {
       state.trailAddress = latest;
       state.trailLoaded = false;
-      if (latest && !elements.trailView.hidden) {
+      if (latest) {
         loadTrail(false);
-      } else if (!latest && state.trailMap) {
+      } else {
         const checking = Boolean(snapshot.nmtb_connecting);
-        state.trailMap.setData({ jobbies: [], xophi: xophiTrailData(snapshot), error: null, checking });
+        const emptyData = { jobbies: [], xophi: xophiTrailData(snapshot), error: null, checking };
+        state.trailData = emptyData;
+        if (state.trailMap) state.trailMap.setData(emptyData);
       }
     }
     const nmtbReady = Boolean(snapshot.nmtb_ready);
@@ -508,11 +511,11 @@
       // is now available; force a reload even if a single address was already shown.
       if (wasConnecting && !nmtbConnecting) state.trailLoaded = false;
       if (!state.trailAddress) state.trailLoaded = false;
-      if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
+      loadTrail(false);
     }
     if (nmtbConnecting && !state.trailPollTimer) {
       state.trailPollTimer = setInterval(() => {
-        if (state.trailMap && !elements.trailView.hidden) loadTrail(false);
+        loadTrail(false);
       }, 1500);
     } else if (!nmtbConnecting && state.trailPollTimer) {
       clearInterval(state.trailPollTimer);
@@ -657,7 +660,7 @@
     }
     state.trailLoading = true;
     state.trailPending = false;
-    elements.trailRefresh.disabled = true;
+    if (elements.trailRefresh) elements.trailRefresh.disabled = true;
     try {
       // Let the server resolve saved/NMTB auto-addresses so a stale address
       // renders as "no jobbies yet" rather than a fetch error.
@@ -668,17 +671,20 @@
         data.xophi = Object.assign({}, xophiTrailData(state.snapshot), data.xophi);
       }
       state.trailLoaded = true;
-      state.trailMap.setData(data);
+      state.trailData = data;
+      if (state.trailMap) state.trailMap.setData(data);
     } catch (error) {
-      state.trailMap.setData({
+      const errorData = {
         jobbies: [],
         xophi: xophiTrailData(state.snapshot),
         error: `Trail unavailable: ${error.message}`,
         checking: false,
-      });
+      };
+      state.trailData = errorData;
+      if (state.trailMap) state.trailMap.setData(errorData);
     } finally {
       state.trailLoading = false;
-      elements.trailRefresh.disabled = false;
+      if (elements.trailRefresh) elements.trailRefresh.disabled = false;
       // If a reload was requested while we were in-flight, run it now.
       if (state.trailPending) loadTrail(false);
     }
@@ -702,18 +708,22 @@
           empty: $("trail-empty"),
           error: $("trail-error"),
         });
-        const xophi = xophiTrailData(state.snapshot);
-        if (xophi) {
-          state.trailMap.setData({
-            jobbies: [],
-            xophi,
-            error: null,
-            checking: true,
-          });
+        if (state.trailData) {
+          state.trailMap.setData(state.trailData);
+        } else {
+          const xophi = xophiTrailData(state.snapshot);
+          if (xophi) {
+            state.trailMap.setData({ jobbies: [], xophi, error: null, checking: true });
+          }
         }
       }
       state.trailMap.reset();
-      if (!state.trailLoaded) loadTrail(false);
+      if (!state.trailLoaded) {
+        loadTrail(false);
+      } else if (state.trailData && state.trailMap) {
+        // Data was prefetched while on another tab; apply it.
+        state.trailMap.setData(state.trailData);
+      }
     } else {
       elements.log.scrollTop = elements.log.scrollHeight;
     }
