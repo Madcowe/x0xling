@@ -448,16 +448,39 @@
       const merge = jobbie.previous_addresses.length > 1;
       for (const previousAddress of jobbie.previous_addresses) {
         const previous = byAddress.get(previousAddress);
-        if (!previous || !previous.coords) continue;
-        lines.appendChild(svgEl("line", {
-          x1: jobbie.coords[0],
-          y1: 1 - jobbie.coords[1],
-          x2: previous.coords[0],
-          y2: 1 - previous.coords[1],
-          class: merge ? "trail-link trail-link-merge" : "trail-link",
-          "stroke-width": stroke,
-          "stroke-dasharray": merge ? `${stroke * 4} ${stroke * 3}` : "none",
-        }));
+        if (previous && previous.coords) {
+          // Both ends present: solid (or dashed for merge) link.
+          lines.appendChild(svgEl("line", {
+            x1: jobbie.coords[0],
+            y1: 1 - jobbie.coords[1],
+            x2: previous.coords[0],
+            y2: 1 - previous.coords[1],
+            class: merge ? "trail-link trail-link-merge" : "trail-link",
+            "stroke-width": stroke,
+            "stroke-dasharray": merge ? `${stroke * 4} ${stroke * 3}` : "none",
+          }));
+        } else {
+          // Parent not in trail (broken chain): draw a dashed line to the
+          // centroid of the other jobbies to visually connect the trail.
+          const others = jobbies.filter(j => j.address !== jobbie.address && j.coords);
+          let x2, y2;
+          if (others.length > 0) {
+            x2 = others.reduce((s, j) => s + j.coords[0], 0) / others.length;
+            y2 = others.reduce((s, j) => s + (1 - j.coords[1]), 0) / others.length;
+          } else {
+            x2 = jobbie.coords[0];
+            y2 = 1 - jobbie.coords[1] - radius * 6;
+          }
+          lines.appendChild(svgEl("line", {
+            x1: jobbie.coords[0],
+            y1: 1 - jobbie.coords[1],
+            x2,
+            y2,
+            class: "trail-link trail-link-broken",
+            "stroke-width": stroke,
+            "stroke-dasharray": `${stroke * 2} ${stroke * 2}`,
+          }));
+        }
       }
     }
     this.svg.appendChild(lines);
@@ -472,8 +495,9 @@
     jobbies.forEach((jobbie, index) => {
       if (!jobbie.coords) return;
       const t = (Number(jobbie.number || 0) - minNumber) / span;
-      const hue = 282 + (152 - 282) * t;
-      const color = `hsl(${hue} 78% ${58 + 6 * t}%)`;
+      // oldest (t=0) → green (hue 152 = --success), newest (t=1) → purple (hue 282 = --accent)
+      const hue = 152 + (282 - 152) * t;
+      const color = `hsl(${hue} 78% ${58 + 6 * (1 - t)}%)`;
       const group = svgEl("g", { class: "trail-jobbie" });
       const [px, py] = [jobbie.coords[0], 1 - jobbie.coords[1]];
       const poo = svgEl("path", {
