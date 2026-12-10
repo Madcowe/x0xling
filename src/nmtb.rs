@@ -29,6 +29,24 @@ const APPEND_RETRIES: usize = 5;
 
 /// Error prefix used to identify slot-taken failures for retry logic.
 const SLOT_TAKEN: &str = "slot already taken";
+const DOWNLOAD_RETRIES: usize = 3;
+const DOWNLOAD_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn download_jobbie_retry(store: &dyn AutStore, target: &str) -> Option<Jobbie> {
+    for attempt in 0..DOWNLOAD_RETRIES {
+        match store.download(target).await {
+            Ok(bytes) => match parse_jobbie(&bytes) {
+                Ok(jobbie) => return Some(jobbie),
+                Err(_) => return None, // parse failure is permanent
+            },
+            Err(_) if attempt + 1 < DOWNLOAD_RETRIES => {
+                tokio::time::sleep(DOWNLOAD_RETRY_DELAY).await;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
 
 #[derive(Clone)]
 pub struct NmtbClient {
@@ -253,13 +271,8 @@ impl NmtbClient {
         let start = frontier.saturating_sub(20);
         let mut heads = Vec::new();
         for (index, target) in self.read_slots(start..frontier).await? {
-            let bytes = match store.download(&target).await {
-                Ok(bytes) => bytes,
-                Err(_) => continue,
-            };
-            let jobbie = match parse_jobbie(&bytes) {
-                Ok(jobbie) => jobbie,
-                Err(_) => continue,
+            let Some(jobbie) = download_jobbie_retry(store, &target).await else {
+                continue;
             };
             heads.push((index, target, jobbie));
         }
@@ -277,13 +290,8 @@ impl NmtbClient {
         let frontier = self.find_frontier(None).await?;
         let mut heads = Vec::new();
         for (index, target) in self.read_slots(0..frontier).await? {
-            let bytes = match store.download(&target).await {
-                Ok(bytes) => bytes,
-                Err(_) => continue,
-            };
-            let jobbie = match parse_jobbie(&bytes) {
-                Ok(jobbie) => jobbie,
-                Err(_) => continue,
+            let Some(jobbie) = download_jobbie_retry(store, &target).await else {
+                continue;
             };
             heads.push((index, target, jobbie));
         }

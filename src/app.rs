@@ -558,7 +558,10 @@ impl AppCore {
                 // Catch up if we missed a JobbieBorn. Adopt the host's
                 // authoritative count even when it is lower (fixes legacy
                 // gossip-echo inflation).
-                if !self.hosting && self.tracker.jobbie_count != self.xophi.jobbie_count {
+                if !self.hosting
+                    && !self.nmtb_connecting
+                    && self.tracker.jobbie_count != self.xophi.jobbie_count
+                {
                     if let Some(addr) = self.tracker.latest_jobbie_addr.clone()
                         && valid_address(&addr)
                     {
@@ -590,10 +593,14 @@ impl AppCore {
                 if host_agent == &self.own_agent_id && !self.hosting {
                     // Adopt the departing host's trail head so we continue the
                     // same chain rather than forking from our stale boot head.
-                    if let Some(addr) = self.tracker.latest_jobbie_addr.clone() {
-                        if self.tracker.jobbie_count >= self.xophi.jobbie_count {
-                            self.xophi.latest_jobbie_addr = Some(addr);
-                            self.xophi.jobbie_count = self.tracker.jobbie_count;
+                    // Deferred while NMTB is connecting — NMTB is the
+                    // authoritative trail source during bootstrap.
+                    if !self.nmtb_connecting {
+                        if let Some(addr) = self.tracker.latest_jobbie_addr.clone() {
+                            if self.tracker.jobbie_count >= self.xophi.jobbie_count {
+                                self.xophi.latest_jobbie_addr = Some(addr);
+                                self.xophi.jobbie_count = self.tracker.jobbie_count;
+                            }
                         }
                     }
                     let greeting = self.xophi.hatch(self.own_agent_id.clone());
@@ -638,6 +645,7 @@ impl AppCore {
                 snack: _,
                 tale_preview: _,
             } if !self.hosting
+                && !self.nmtb_connecting
                 && self.tracker.host_agent.as_ref() == Some(&message.from_agent)
                 && valid_address(autonomi_addr) =>
             {
@@ -1077,8 +1085,10 @@ pub async fn rehatch(app: Arc<Mutex<AppCore>>) {
     .await;
 
     let mut guard = app.lock().await;
-    if let Some(addr) = outcome.recovered_jobbie_addr {
-        guard.xophi.latest_jobbie_addr = Some(addr);
+    if !guard.nmtb_connecting {
+        if let Some(addr) = outcome.recovered_jobbie_addr {
+            guard.xophi.latest_jobbie_addr = Some(addr);
+        }
     }
     if outcome.decision == HatchDecision::Host {
         let own_agent_id = guard.own_agent_id.clone();

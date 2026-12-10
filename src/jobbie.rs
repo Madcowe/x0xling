@@ -356,9 +356,11 @@ pub async fn fetch_trail(
 
 /// Build the trail from all discovered NMTB heads.
 ///
-/// Each head is an independent entry point. For each head, walk
-/// `previous_jobbies` links backward (reusing `fetch_trail`), deduplicating
-/// across heads. Returns all reachable jobbies, ordered newest-slot-first.
+/// Heads are pre-seeded into the trail (already downloaded and validated by
+/// NMTB discovery) so they survive even if the network is unreachable at
+/// display time. For each head, walk `previous_jobbies` links backward
+/// (reusing `fetch_trail`), deduplicating across heads. Returns all
+/// reachable jobbies, ordered newest-slot-first.
 pub async fn build_full_trail(
     store: &dyn AutStore,
     heads: &[(u64, String, Jobbie)],
@@ -368,20 +370,30 @@ pub async fn build_full_trail(
 
     let mut trail = Vec::new();
     let mut visited = std::collections::HashSet::new();
-    for (_, address, _) in ordered {
-        if visited.contains(address) {
-            continue;
+    // Pre-seed with all NMTB heads (already downloaded and validated).
+    for (_, address, jobbie) in &ordered {
+        if visited.insert((*address).clone()) {
+            trail.push(((*address).clone(), (*jobbie).clone()));
         }
-        match fetch_trail(store, address).await {
-            Ok(subtrail) => {
-                for (addr, jobbie) in subtrail {
-                    if visited.insert(addr.clone()) {
-                        trail.push((addr, jobbie));
+    }
+
+    // Walk ancestors of each head, skipping already-visited addresses.
+    for (_, _, head_jobbie) in &ordered {
+        for prev_addr in &head_jobbie.previous_jobbies {
+            if visited.contains(prev_addr.as_str()) {
+                continue;
+            }
+            match fetch_trail(store, prev_addr).await {
+                Ok(subtrail) => {
+                    for (addr, jobbie) in subtrail {
+                        if visited.insert(addr.clone()) {
+                            trail.push((addr, jobbie));
+                        }
                     }
                 }
-            }
-            Err(_) => {
-                visited.insert(address.clone());
+                Err(_) => {
+                    visited.insert(prev_addr.clone());
+                }
             }
         }
     }
@@ -643,7 +655,14 @@ mod tests {
             (
                 0,
                 "aa".repeat(32),
-                Jobbie::new("f", MachineAura::gather(), "old root", "t", vec![], 1),
+                Jobbie::new(
+                    "f",
+                    MachineAura::gather(),
+                    "old root",
+                    "t",
+                    vec!["ff".repeat(32)],
+                    1,
+                ),
             ),
             (
                 1,
@@ -654,6 +673,47 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let trail = runtime.block_on(build_full_trail(&TwoRoots, &heads));
         let addrs: Vec<&str> = trail.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(addrs, vec!["bb".repeat(32), "aa".repeat(32)]);
+    }
+
+    #[test]
+    fn full_trail_preseeds_heads_despite_download_failure() {
+        struct FailStore;
+        #[async_trait::async_trait]
+        impl AutStore for FailStore {
+            async fn upload_public(
+                &self,
+                _: &[u8],
+            ) -> Result<String, crate::net::autonomi::AutError> {
+                unreachable!()
+            }
+            async fn download(&self, _: &str) -> Result<Vec<u8>, crate::net::autonomi::AutError> {
+                Err(crate::net::autonomi::AutError("offline".into()))
+            }
+        }
+        let heads = vec![
+            (
+                0,
+                "aa".repeat(32),
+                Jobbie::new("f", MachineAura::gather(), "first", "t", vec![], 1),
+            ),
+            (
+                1,
+                "bb".repeat(32),
+                Jobbie::new(
+                    "f",
+                    MachineAura::gather(),
+                    "second",
+                    "t",
+                    vec!["aa".repeat(32)],
+                    2,
+                ),
+            ),
+        ];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let trail = runtime.block_on(build_full_trail(&FailStore, &heads));
+        let addrs: Vec<&str> = trail.iter().map(|(a, _)| a.as_str()).collect();
+        // Both heads present despite total download failure; newest-slot-first.
         assert_eq!(addrs, vec!["bb".repeat(32), "aa".repeat(32)]);
     }
 
