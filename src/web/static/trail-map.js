@@ -441,49 +441,21 @@
     }));
 
     const jobbies = this.data.jobbies;
-    const byAddress = new Map(jobbies.map((jobbie) => [jobbie.address, jobbie]));
     const lines = svgEl("g", { class: "trail-lines" });
-    for (const jobbie of jobbies) {
-      if (!jobbie.coords || !Array.isArray(jobbie.previous_addresses)) continue;
-      const merge = jobbie.previous_addresses.length > 1;
-      for (const previousAddress of jobbie.previous_addresses) {
-        const previous = byAddress.get(previousAddress);
-        if (previous && previous.coords) {
-          // Both ends present: solid (or dashed for merge) link.
-          lines.appendChild(svgEl("line", {
-            x1: jobbie.coords[0],
-            y1: 1 - jobbie.coords[1],
-            x2: previous.coords[0],
-            y2: 1 - previous.coords[1],
-            class: merge ? "trail-link trail-link-merge" : "trail-link",
-            "stroke-width": stroke,
-            "stroke-linecap": "round",
-            "stroke-dasharray": merge ? `${stroke * 4} ${stroke * 3}` : "none",
-          }));
-        } else {
-          // Parent not in trail (broken chain): draw a dashed line to the
-          // centroid of the other jobbies to visually connect the trail.
-          const others = jobbies.filter(j => j.address !== jobbie.address && j.coords);
-          let x2, y2;
-          if (others.length > 0) {
-            x2 = others.reduce((s, j) => s + j.coords[0], 0) / others.length;
-            y2 = others.reduce((s, j) => s + (1 - j.coords[1]), 0) / others.length;
-          } else {
-            x2 = jobbie.coords[0];
-            y2 = 1 - jobbie.coords[1] - radius * 6;
-          }
-          lines.appendChild(svgEl("line", {
-            x1: jobbie.coords[0],
-            y1: 1 - jobbie.coords[1],
-            x2,
-            y2,
-            class: "trail-link trail-link-broken",
-            "stroke-width": stroke,
-            "stroke-linecap": "round",
-            "stroke-dasharray": `${stroke * 2} ${stroke * 2}`,
-          }));
-        }
-      }
+    const withCoords = jobbies.filter(function (j) { return j.coords; });
+    withCoords.sort(function (a, b) { return (Number(a.number) || 0) - (Number(b.number) || 0); });
+    for (var i = 1; i < withCoords.length; i++) {
+      var prev = withCoords[i - 1];
+      var curr = withCoords[i];
+      lines.appendChild(svgEl("line", {
+        x1: prev.coords[0],
+        y1: 1 - prev.coords[1],
+        x2: curr.coords[0],
+        y2: 1 - curr.coords[1],
+        class: "trail-link",
+        "stroke-width": stroke,
+        "stroke-linecap": "round",
+      }));
     }
     this.svg.appendChild(lines);
 
