@@ -57,6 +57,97 @@ Each jobbie links to its parent(s) via `previous_jobbies`.
   (Morton-folded). DAG edges reveal partition and reunion history; merge edges
   are dashed.
 
+## Installing a release
+
+Download the latest release from the
+[GitHub releases page](https://github.com/Madcowe/x0xling/releases).
+
+### Windows
+
+1. Download `x0xling.exe`.
+2. Open a terminal in the download directory and run it:
+
+   ```powershell
+   .\x0xling.exe
+   ```
+
+3. Move the executable somewhere on your `PATH` if you want to run
+   `x0xling` from any directory.
+
+### Linux
+
+1. Download `x0xling`.
+2. Open a terminal in the download directory, make it executable, and run it:
+
+   ```bash
+   chmod +x x0xling
+   ./x0xling
+   ```
+
+To run `x0xling` from any directory, move it somewhere on your `PATH`, such as
+`~/.local/bin`:
+
+```bash
+mkdir -p ~/.local/bin
+mv x0xling ~/.local/bin/
+```
+
+Make sure `~/.local/bin` is included in your `PATH`.
+
+### macOS (Apple Silicon)
+
+The release binary `x0xling-aarch64-apple-darwin` is built for Apple Silicon
+Macs. It is **unsigned and not notarized**, and has not been tested on macOS
+yet. macOS Gatekeeper may therefore refuse to open it.
+
+Download the binary and make it executable:
+
+```bash
+chmod +x x0xling-aarch64-apple-darwin
+```
+
+If macOS reports that the binary is damaged or cannot be opened because it is
+from an unidentified developer, remove the quarantine attribute set on
+downloaded files and try again:
+
+```bash
+xattr -d com.apple.quarantine x0xling-aarch64-apple-darwin
+./x0xling-aarch64-apple-darwin
+```
+
+Only remove quarantine from a binary you downloaded from the official
+[x0xling release page](https://github.com/Madcowe/x0xling/releases).
+
+If it still does not run, build it locally. x0xling uses path dependencies that
+must sit next to the x0xling checkout in this layout:
+
+```text
+projects/
+├── x0xling/
+├── ant-name/
+└── ant-nav/
+```
+
+Clone all three repositories as siblings:
+
+```bash
+mkdir -p ~/src && cd ~/src
+git clone https://github.com/Madcowe/x0xling.git
+git clone https://github.com/Madcowe/ant-name.git
+git clone https://github.com/Madcowe/ant-nav.git
+```
+
+Install [Rust](https://rustup.rs/), then build and run:
+
+```bash
+cd x0xling
+cargo build --release
+./target/release/x0xling
+```
+
+If you already have the three repositories, build with Cargo from the x0xling
+directory; no separate `ant-name` or `ant-nav` binary is needed.
+
 ## Running on a local testnet
 
 Test the full feed → jobbie → trail flow against a local Autonomi network with
